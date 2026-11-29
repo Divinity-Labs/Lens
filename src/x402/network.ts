@@ -24,6 +24,10 @@ export function paymentAddressFor(network: NetworkName): string | undefined {
 }
 
 export { isX402Configured } from './policy'
+// The x402 payment-address env resolution and the "is x402 configured" check
+// live in ./gating so the cache layer can share them without importing the
+// @x402 packages (issue #677). Re-exported here so existing imports keep working.
+export { paymentAddressFor, isX402Configured } from './gating'
 
 // One resource server per network, built and initialised lazily on first use
 // so a network that's never requested never pays the initialize() cost.

@@ -3,12 +3,26 @@ import { x402_payments_received_total } from '../metrics'
 import { checkQuota, recordUsage, parseCents, getQuotaConfig } from '../x402/metering'
 import { X402_NETWORK_LABEL, paymentAddressFor, getX402ResourceServer } from '../x402/network'
 import { GATED_ROUTES, matchGatedRoute, isX402Configured } from '../x402/policy'
+import { X402_NETWORK_LABEL, isX402Configured, getX402ResourceServer } from '../x402/network'
 import fp from 'fastify-plugin'
 import { apiError } from '../errors'
 import './network' // declares req.network on the FastifyRequest type
 
 export { GATED_ROUTES, matchesPathSegment, matchGatedRoute } from '../x402/policy'
 export type { GatedRoute } from '../x402/policy'
+// One source of truth for the gated-route list and the path matcher (issue #677):
+// the cache layer reads the same definitions, so the two can never drift.
+// Re-exported here so existing imports from ./x402 keep working.
+import {
+  GATED_ROUTES,
+  matchesPathSegment,
+  matchGatedRoute,
+  paymentAddressFor,
+  type GatedRoute,
+} from '../x402/gating'
+
+export { GATED_ROUTES, matchesPathSegment, matchGatedRoute }
+export type { GatedRoute }
 
 /**
  * Fastify plugin that gates matching routes behind x402 USDC micropayments.
