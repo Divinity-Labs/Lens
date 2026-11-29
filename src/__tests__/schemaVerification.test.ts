@@ -65,7 +65,7 @@ describe('Database Schema Startup Verification (#352)', () => {
     }
   })
 
-  it('passes when all expected tables and columns exist and records zero missing metrics', async () => {
+  it('passes when all expected tables and columns exist', async () => {
     const allTables = Object.keys(EXPECTED_SCHEMA)
     const allColumns = allTables.flatMap((table) =>
       EXPECTED_SCHEMA[table].map((col) => ({ table_name: table, column_name: col })),
@@ -154,7 +154,7 @@ describe('Database Schema Startup Verification (#352)', () => {
     expect(metricsText).toMatch(/schema_missing_entities\{[^}]*kind="columns"[^}]*\}\s+2/)
   })
 
-  it('assertSchemaValid throws DatabaseSchemaMismatchError when a core table is missing', async () => {
+  it('assertSchemaValid throws DatabaseSchemaMismatchError with detailed entity names on mismatch', async () => {
     const mockQuery = vi.fn().mockResolvedValue({
       rows: [], // completely empty database
     })
