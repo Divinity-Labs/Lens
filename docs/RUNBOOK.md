@@ -160,6 +160,13 @@ ALTER ROLE lens SET statement_timeout = '30s';
 ALTER ROLE lens SET idle_in_transaction_session_timeout = '60s';
 ```
 
+> **Warning — role-wide scope:** `ALTER ROLE ... SET` applies to **every**
+> connection and service that authenticates as that Postgres role, not just
+> Lens. If Lens shares a database and role with another service through a
+> connection pooler, those 30s / 60s limits will reach that service's queries as
+> well unless it uses a dedicated Postgres role or overrides the limits per
+> session/transaction.
+
 Then set `DB_STATEMENT_TIMEOUT_MS=0` and `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=0` so
 Lens does not send startup parameters the pooler would refuse. `longRunningDb`
 still lifts the limit per transaction for retention and partition work. Undo with
