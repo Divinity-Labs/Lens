@@ -83,6 +83,9 @@ npx @modelcontextprotocol/inspector npm run mcp:server
 | Aquarius | `aquarius_amm` | Liquidity Pool | Aquarius AMM liquidity pools |
 | DeFindex | `defindex_vault` | Vault | DeFindex yield vaults on Soroban, priced per share |
 | Phoenix | `phoenix_amm` | Liquidity Pool | Phoenix AMM pools on Soroban |
+| KuCoin | `KuCoin` | Order Book | KuCoin centralized spot exchange |
+| Gate.io | `Gate.io` | Order Book | Gate.io centralized spot exchange |
+| Coinbase | `coinbase_cex` | Order Book | Coinbase Exchange centralized spot exchange (public ticker, no API key); off unless enabled per network |
 <!-- VENUES:END -->
 
 ## Endpoints
@@ -179,7 +182,7 @@ the committed table differs from a fresh generation.
 | What is the weighted price of a custom portfolio basket of assets? | `GET /v1/basket` | `GET /basket?asset=XLM&asset=USDC&weight=0.6&weight=0.4&network=testnet` |
 | Do these assets move together, or are they genuinely diversified? | `GET /v1/correlation` | `GET /correlation?asset=XLM&asset=USDC&window=30d&network=testnet` |
 | Which pairs disagree most across venues right now? | `GET /v1/dispersion` | `GET /dispersion?network=testnet` |
-| The venues disagree on this pair — which one is the outlier? | `GET /v1/dispersion/:assetA/:assetB` | `GET /dispersion/XLM/USDC?network=testnet` |
+| The venues disagree on this pair — which one is the outlier? | `GET /v1/dispersion/:assetA/:assetB` | `GET /dispersion/XLM/USDC?network=mainnet` |
 | Is this pair trading above or below the centralised exchanges? | `GET /v1/premium/:assetA/:assetB` | `GET /premium/XLM/USDC?network=testnet` |
 | Is this stablecoin still holding its peg? | `GET /v1/pegs` | `GET /pegs?network=testnet` |
 | How much of the market can Lens actually see? | `GET /v1/coverage` | `GET /coverage?network=testnet` |
@@ -482,6 +485,7 @@ When multiple venues quote the same pair, their prices naturally diverge due to 
 * **Querying Dispersion:**
   * `GET /dispersion/:assetA/:assetB?from=…&to=…&limit=50&network=testnet`
   * `GET /dispersion?pair=XLM/USDC&network=mainnet`
+  * Assets are resolved against the network's watched pairs (`native` = XLM, case-insensitive codes, optional `CODE:ISSUER`); the response's `pairKey` is the stored key (e.g. `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM`). An unwatched pair is a 404 `unwatched_pair`; `from` after `to` or `limit` above 500 is a 400 `invalid_parameter`.
 ## MCP server
 
 `npm run mcp:server` starts the Bazaar MCP server ([src/mcp/server.ts](src/mcp/server.ts), wired up in [examples/mcp-server/run.ts](examples/mcp-server/run.ts)). It advertises:
@@ -912,7 +916,7 @@ docker compose ps
 ```
 The API will be available at `http://localhost:3002`. Database migrations run automatically on startup.
 
-`docker compose ps` shows each service's health. `lens` reports `healthy` only once `/ready` is green — the server has finished booting, migrations are applied, and Postgres and Redis are reachable. Until then it shows `starting` (or `unhealthy` if boot fails), even though the process is already listening: `/status` answers as soon as the server listens, so it cannot tell you the stack is ready. `postgres` and `redis` have their own health checks, and Lens waits for both before starting.
+`docker compose ps` shows each service's health. `lens` reports `healthy` once `/live` is green — that only means the process is alive and its event loop is turning; it says nothing about boot or dependencies. To tell whether the stack is actually ready to serve, poll `/ready` separately: it stays unhealthy until boot finishes, migrations are applied, and Postgres and Redis are reachable. Until then `lens` shows `starting` (or `unhealthy` if the process dies), even though the process is already listening: `/status` answers as soon as the server listens, so it cannot tell you the stack is ready. `postgres` and `redis` have their own health checks, and Lens waits for both before starting.
 
 ## Quick Start (Manual)
 
