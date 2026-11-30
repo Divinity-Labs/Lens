@@ -23,6 +23,7 @@ export interface VenuePricePoint {
   /** @deprecated use observedAt or sourceTime */
   timestamp?: Date
   eventId?: string
+  txHash?: string
 }
 
 export type VenueClassification = 'primary' | 'aggregator'
