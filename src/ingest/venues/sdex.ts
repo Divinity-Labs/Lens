@@ -130,6 +130,7 @@ export function deriveSdexPricePoints(
       sourceTime,
       timestamp: observedAt,
       eventId: t.id,
+      txHash: typeof (t.transaction_hash ?? t.tx_hash ?? t.txHash) === 'string' ? (t.transaction_hash ?? t.tx_hash ?? t.txHash) : undefined,
     }
   })
 
@@ -190,7 +191,7 @@ export async function writeSdexPricePoints(
       pairKey: canonicalPairKey,
       venue: 'SDEX',
       realisedPrice: currentPrice,
-      txHash: typeof (latest as any).txHash === 'string' ? (latest as any).txHash : undefined,
+      txHash: latest.txHash,
       timestamp: tradeTime,
     }).catch((err) => log.debug({ pair: pair.pairKey, err }, 'failed to record realised execution'))
   }

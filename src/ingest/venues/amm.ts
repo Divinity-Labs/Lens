@@ -17,6 +17,8 @@ import {
 import { fetchWithTimeout } from '../../fetch'
 import { fetchOk, fetchFailed, type FetchResult } from '../fetchResult'
 import { recordSourceFailure, clearSourceFailure } from '../sourceFailures'
+import { makePairKey } from '../../aggregator/bestRoute'
+import { recordObservedExecutionFromIngest } from '../../services/accuracy'
 
 const log = createLogger('ingester:amm')
 
@@ -253,6 +255,7 @@ export async function ingestPoolTrades(
         sourceTime,
         timestamp: now,
         eventId: t.id,
+        txHash: typeof (t.transaction_hash ?? t.tx_hash ?? t.txHash) === 'string' ? (t.transaction_hash ?? t.tx_hash ?? t.txHash) : undefined,
       }
     })
 
@@ -301,6 +304,16 @@ export async function ingestPoolTrades(
         currentPrice,
         network,
       }).catch((err) => log.error({ pool: pool.id, err }, 'webhook dispatch error'))
+
+      const canonicalPairKey = makePairKey(pair.assetA, pair.assetB)
+      void recordObservedExecutionFromIngest({
+        network,
+        pairKey: canonicalPairKey,
+        venue: 'AMM',
+        realisedPrice: currentPrice,
+        txHash: latest.txHash,
+        timestamp: tradeTime,
+      }).catch((err) => log.debug({ pool: pool.id, pair: pair.pairKey, err }, 'failed to record AMM accuracy observation'))
     }
 
     const lastRecord = records[records.length - 1]

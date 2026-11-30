@@ -3,6 +3,10 @@ import type { NetworkName } from '../config'
 
 export const MIN_ACCURACY_SAMPLES = 5
 export const MAX_ACCURACY_ROWS = 5000
+export const DEFAULT_ACCURACY_THRESHOLD_PCT = (() => {
+  const raw = Number(process.env.ACCURACY_DEVIATION_THRESHOLD_PCT ?? 5.0)
+  return Number.isFinite(raw) && raw > 0 ? raw : 5.0
+})()
 const QUOTE_MATCH_WINDOW_MS = 15 * 60 * 1000
 
 export interface RecordQuoteParams {
@@ -31,7 +35,8 @@ export interface VenuePairAccuracyReport {
   network: string
   pairKey: string
   venue: string
-  status: 'OPTIMAL' | 'DEVIATION_DETECTED' | 'INSUFFICIENT_SAMPLES'
+  status: 'WITHIN_THRESHOLD' | 'DEVIATION_DETECTED' | 'INSUFFICIENT_SAMPLES'
+  thresholdPct: number
   metrics: {
     meanPriceErrorPct: number | null
     meanAbsolutePriceErrorPct: number | null
@@ -80,6 +85,13 @@ export async function recordRealisedExecution(params: RecordExecutionParams) {
   })
 }
 
+/**
+ * Pairs an observed market trade print (SDEX or AMM) with at most one unmatched
+ * recommendation quote on the same network and pair within the 15-minute window
+ * preceding the trade. Because Lens is a read-only market intelligence API and
+ * does not submit orders, this measures quote-to-next-market-print drift
+ * (1 sample per quote) rather than private order fill execution.
+ */
 export async function recordObservedExecutionFromIngest(params: {
   network: NetworkName
   pairKey: string
@@ -93,22 +105,30 @@ export async function recordObservedExecutionFromIngest(params: {
   const observedAt = params.timestamp ?? new Date()
   const cutoff = new Date(observedAt.getTime() - QUOTE_MATCH_WINDOW_MS)
 
-  const recentQuote = await prisma.recommendationQuote.findFirst({
+  const candidateVenues =
+    params.venue === 'SDEX' || params.venue === 'AMM'
+      ? [params.venue, 'SPLIT']
+      : [params.venue]
+
+  const unmatchedQuote = await prisma.recommendationQuote.findFirst({
     where: {
       network: params.network,
       pairKey: params.pairKey,
-      recommendedVenue: params.venue,
+      recommendedVenue: { in: candidateVenues },
       timestamp: {
         gte: cutoff,
         lte: observedAt,
       },
+      executions: {
+        none: {},
+      },
     },
-    orderBy: { timestamp: 'desc' },
+    orderBy: { timestamp: 'asc' },
   })
 
-  if (!recentQuote) return null
+  if (!unmatchedQuote) return null
 
-  const predictedPrice = Number(recentQuote.predictedPrice)
+  const predictedPrice = Number(unmatchedQuote.predictedPrice)
   const realisedSlippage =
     predictedPrice > 0
       ? Math.max(0, ((predictedPrice - params.realisedPrice) / predictedPrice) * 100)
@@ -117,10 +137,10 @@ export async function recordObservedExecutionFromIngest(params: {
   return recordRealisedExecution({
     network: params.network,
     pairKey: params.pairKey,
-    venue: params.venue,
+    venue: unmatchedQuote.recommendedVenue,
     realisedPrice: params.realisedPrice,
     realisedSlippage,
-    quoteId: recentQuote.id,
+    quoteId: unmatchedQuote.id,
     txHash: params.txHash,
     timestamp: observedAt,
   })
@@ -133,6 +153,7 @@ export async function getAccuracyReport(options: {
   windowMinutes?: number
   minSamples?: number
   maxRows?: number
+  thresholdPct?: number
 }): Promise<VenuePairAccuracyReport[]> {
   const {
     network,
@@ -141,10 +162,11 @@ export async function getAccuracyReport(options: {
     windowMinutes = 1440,
     minSamples = MIN_ACCURACY_SAMPLES,
     maxRows = MAX_ACCURACY_ROWS,
+    thresholdPct = DEFAULT_ACCURACY_THRESHOLD_PCT,
   } = options
   const since = new Date(Date.now() - windowMinutes * 60 * 1000)
 
-  // Fetch bounded recent executions with their matched prediction quote
+  // Fetch bounded recent quote-to-print observations with their matched prediction quote
   const recentExecutions = await prisma.realisedTradeExecution.findMany({
     where: {
       network,
@@ -180,6 +202,7 @@ export async function getAccuracyReport(options: {
         pairKey,
         venue,
         status: 'INSUFFICIENT_SAMPLES',
+        thresholdPct,
         metrics: {
           meanPriceErrorPct: null,
           meanAbsolutePriceErrorPct: null,
@@ -223,6 +246,7 @@ export async function getAccuracyReport(options: {
         pairKey: groupPair,
         venue: groupVenue,
         status: 'INSUFFICIENT_SAMPLES',
+        thresholdPct,
         metrics: {
           meanPriceErrorPct: null,
           meanAbsolutePriceErrorPct: null,
@@ -260,13 +284,14 @@ export async function getAccuracyReport(options: {
         : null
 
     const status =
-      meanAbsError > 5.0 ? 'DEVIATION_DETECTED' : 'OPTIMAL'
+      meanAbsError > thresholdPct ? 'DEVIATION_DETECTED' : 'WITHIN_THRESHOLD'
 
     reports.push({
       network,
       pairKey: groupPair,
       venue: groupVenue,
       status,
+      thresholdPct,
       metrics: {
         meanPriceErrorPct: Math.round(meanError * 10000) / 10000,
         meanAbsolutePriceErrorPct: Math.round(meanAbsError * 10000) / 10000,

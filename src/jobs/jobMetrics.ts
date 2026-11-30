@@ -22,6 +22,7 @@ export const JOB_NAMES = [
   'price-points-retention',
   'price-points-partition',
   'pool-snapshot-retention',
+  'accuracy-retention',
 ] as const
 
 export type JobName = (typeof JOB_NAMES)[number]

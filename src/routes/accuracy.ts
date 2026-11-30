@@ -3,12 +3,13 @@ import { z } from 'zod'
 import { formatValidationError } from '../validation'
 import '../middleware/network'
 import { activeNetwork, type NetworkName } from '../config'
-import { getAccuracyReport } from '../services/accuracy'
+import { DEFAULT_ACCURACY_THRESHOLD_PCT, getAccuracyReport } from '../services/accuracy'
 
 const AccuracyQuerySchema = z.object({
   pair: z.string().optional(),
   venue: z.string().optional(),
   window: z.coerce.number().int().min(1).max(43200).default(1440),
+  threshold: z.coerce.number().gt(0).max(100).default(DEFAULT_ACCURACY_THRESHOLD_PCT),
   network: z.enum(['testnet', 'mainnet']).optional(),
 })
 
@@ -18,6 +19,7 @@ export async function registerAccuracyRoutes(app: FastifyInstance) {
       pair?: string
       venue?: string
       window?: string
+      threshold?: string
       network?: string
     }
   }>(
@@ -36,6 +38,7 @@ export async function registerAccuracyRoutes(app: FastifyInstance) {
         pairKey: parsed.data.pair,
         venue: parsed.data.venue,
         windowMinutes: parsed.data.window,
+        thresholdPct: parsed.data.threshold,
       })
 
       return reply.send({
@@ -44,6 +47,7 @@ export async function registerAccuracyRoutes(app: FastifyInstance) {
           pair: parsed.data.pair ?? null,
           venue: parsed.data.venue ?? null,
           windowMinutes: parsed.data.window,
+          thresholdPct: parsed.data.threshold,
         },
         reports,
       })

@@ -22,6 +22,7 @@ import { createSnapshotRetentionQueue, startSnapshotRetentionWorker, scheduleSna
 import { createVenueReconciliationQueue, startVenueReconciliationWorker, scheduleVenueReconciliation, startInProcessVenueReconciliation } from './jobs/venueReconciliation'
 import { createRateRetentionQueue, startRateRetentionWorker, scheduleRateRetention, pruneAllRateNetworks, RATE_RETENTION_DAYS } from './jobs/lendingRateRetention'
 import { POOL_SNAPSHOT_RETENTION_ENABLED, poolSnapshotRetentionJob } from './jobs/poolSnapshotRetention'
+import { accuracyRetentionJob } from './jobs/accuracyRetention'
 import { startScheduledJob } from './jobs/scheduledJob'
 import {
   createPricePointsPartitionQueue,
@@ -279,6 +280,11 @@ async function main() {
   } else {
     log.info('pool snapshot retention disabled; set POOL_SNAPSHOT_RETENTION_ENABLED=true to prune pool_snapshots')
   }
+
+  // ── Recommendation quote & execution retention ───────────────────────────
+  void startScheduledJob(accuracyRetentionJob).catch(err => {
+    log.error({ err }, 'accuracy retention could not be scheduled')
+  })
 
   // ── Price points partition maintenance & retention ────────────────────────
   // price_points is range-partitioned by timestamp. We pre-create future partitions
