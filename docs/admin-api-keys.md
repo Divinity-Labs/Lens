@@ -62,6 +62,12 @@ GET /admin/audit?limit=100
 `limit` defaults to 100 and is capped at 1000; newest first. An audit write that
 fails is logged at error level and does not fail the operation it describes.
 
+**Retention:** `audit_logs` is deliberately append-only with no automatic
+pruning. Admin key lifecycle events are low-volume and are the primary record
+needed for incident review and compliance; operators who must enforce a fixed
+retention window can archive or prune rows older than their policy directly in
+PostgreSQL on the indexed `timestamp` column.
+
 ## Key lifetime
 
 A new key expires `API_KEY_DEFAULT_LIFETIME_DAYS` days after creation (default
