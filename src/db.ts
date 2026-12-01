@@ -129,7 +129,7 @@ export const pgPool = new Pool({
 ;(globalThis as any).__lens_pgPool = pgPool
 
 function requestedStatementTimeoutMs(): number {
-  return Number(pgPool.options.statement_timeout) || 0
+  return Number(pgPool.options?.statement_timeout) || 0
 }
 
 db_statement_timeout_seconds.set(requestedStatementTimeoutMs() / 1000)
@@ -155,8 +155,8 @@ export function isUnsupportedStartupParameterError(err: unknown): boolean {
  * was nothing to drop, so callers retry at most once.
  */
 export function disableStartupTimeouts(err: unknown): boolean {
-  const options = pgPool.options as { statement_timeout?: unknown; idle_in_transaction_session_timeout?: unknown }
-  if (options.statement_timeout === undefined && options.idle_in_transaction_session_timeout === undefined) {
+  const options = pgPool.options as { statement_timeout?: unknown; idle_in_transaction_session_timeout?: unknown } | undefined
+  if (!options || (options.statement_timeout === undefined && options.idle_in_transaction_session_timeout === undefined)) {
     return false
   }
   delete options.statement_timeout
@@ -380,7 +380,9 @@ export function useLongRunningStatementTimeout(): void {
       'useLongRunningStatementTimeout called after connections were opened; those keep their previous limit',
     )
   }
-  delete (pgPool.options as { statement_timeout?: number }).statement_timeout
+  if (pgPool.options) {
+    delete (pgPool.options as { statement_timeout?: number }).statement_timeout
+  }
   const ms = config.db.longRunningStatementTimeoutMs
   db_statement_timeout_seconds.set(ms / 1000)
   if (longRunningSessions) return
@@ -409,7 +411,7 @@ export async function connectAndReportTimeLimits(): Promise<void> {
     const requested = {
       statement_timeout: requestedStatementTimeoutMs(),
       idle_in_transaction_session_timeout:
-        Number((pgPool.options as { idle_in_transaction_session_timeout?: number }).idle_in_transaction_session_timeout) || 0,
+        Number((pgPool.options as { idle_in_transaction_session_timeout?: number } | undefined)?.idle_in_transaction_session_timeout) || 0,
     }
     log.info({ requested, applied }, 'postgres session time limits')
     for (const name of ['statement_timeout', 'idle_in_transaction_session_timeout'] as const) {
