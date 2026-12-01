@@ -3,6 +3,7 @@ import fp from 'fastify-plugin'
 // Single source of truth for candle intervals — shared with the candles
 // route module, so the two can never drift apart (issue #266 review).
 import { INTERVAL_SECONDS as CANDLE_INTERVAL_SECONDS } from '../candleIntervals'
+import { isX402Configured, matchGatedRoute } from '../x402/policy'
 // Single source of truth for x402 payment gating (issue #677): the gated-route
 // list, the segment matcher and the "is x402 configured" check all come from
 // ./x402/gating, which has no database or @x402 imports — so the payment gate
@@ -30,7 +31,7 @@ import { GATED_ROUTES, matchGatedRoute, isX402Configured, type GatedRoute } from
  * response to a testnet request.
  *
  * x402: routes behind the x402 payment gate (`/price*`, `/pools*`,
- * `/candles*`, see GATED_ROUTES in `./x402`) return the same market data
+ * `/candles*`, see GATED_ROUTES in `../x402/policy`) return the same market data
  * regardless of who pays — the response does not vary by payer identity, so
  * no `Vary` on payment headers is needed. But when x402 gating is active,
  * these routes use `private` instead of `public`: a shared cache serving a
@@ -169,6 +170,10 @@ export function cachePolicyFor(
   }
 
   // x402-gated routes must not sit in a shared cache when gating is active:
+  // the next caller would get the response without paying.
+  const gatedMethod = method === 'HEAD' ? 'GET' : method
+  if (opts.x402Active && policy.startsWith('public') && matchGatedRoute(routePath, gatedMethod)) {
+    return policy.replace('public', 'private')
   // the next caller would get the response without paying. HEAD is matched as
   // GET (same as the previous local matcher, which accepted both methods and
   // matched against the GET entries).
@@ -213,6 +218,7 @@ export function appendVary(reply: FastifyReply, token: string): void {
 }
 
 async function cachePolicyPlugin(app: FastifyInstance) {
+  // x402 gating is configured via env, not per-request — read once.
   // x402 gating is configured via env, not per-request — read once, from the
   // same shared check the payment gate uses (issue #677).
   const x402Active = isX402Configured()
