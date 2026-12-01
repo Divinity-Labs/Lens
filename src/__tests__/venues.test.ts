@@ -150,6 +150,11 @@ describe('GET /venues?window= — Venue Share of Volume', () => {
 
     expect(body.excludedVenues.sort()).toEqual(['aquarius_amm', 'soroswap_amm'])
     expect(body.periodOverPeriodPctChange).toBeDefined()
+    expect(mockQuery.mock.calls[1][1]).toEqual([
+      expect.any(Date),
+      expect.any(Date),
+      'testnet',
+    ])
 
     await app.close()
   })
