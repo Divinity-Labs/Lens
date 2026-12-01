@@ -7,6 +7,7 @@ import {
   DatabaseSchemaMismatchError,
   EXPECTED_SCHEMA,
   CORE_TABLES,
+  FATAL_COLUMNS,
   getCachedSchemaVerification,
   resetSchemaVerificationCache,
 } from '../db/schemaVerify'
@@ -192,5 +193,42 @@ describe('Database Schema Startup Verification (#352)', () => {
     const metricsText = await register.metrics()
     expect(metricsText).toMatch(/schema_missing_entities\{[^}]*kind="tables"[^}]*\}\s+1/)
     expect(metricsText).toMatch(/schema_missing_entities\{[^}]*kind="columns"[^}]*\}\s+1/)
+  })
+
+  it('keeps fatal columns at the explicit 28 and warns without throwing for non-fatal columns on core tables', async () => {
+    const totalFatal = Object.values(FATAL_COLUMNS).reduce((sum, cols) => sum + cols.size, 0)
+    expect(totalFatal).toBe(28)
+
+    const allTables = Object.keys(EXPECTED_SCHEMA)
+    const nonFatalCoreColumns = new Set([
+      'price_points.event_id',
+      'price_aggregates.open_price',
+      'indexer_state.last_processed_at',
+    ])
+    const colsMissingNonFatalCore = allTables.flatMap((table) =>
+      EXPECTED_SCHEMA[table]
+        .filter((col) => !nonFatalCoreColumns.has(`${table}.${col}`))
+        .map((col) => ({ table_name: table, column_name: col })),
+    )
+
+    const mockQuery = vi.fn()
+      .mockResolvedValueOnce({
+        rows: allTables.map((table_name) => ({ table_name })),
+      })
+      .mockResolvedValueOnce({
+        rows: colsMissingNonFatalCore,
+      })
+
+    const pool = { query: mockQuery } as any
+    const result = await assertSchemaValid(pool)
+
+    expect(result.coreValid).toBe(true)
+    expect(result.valid).toBe(false)
+    expect(result.coreMissingColumns).toEqual([])
+    expect(result.nonCoreMissingColumns).toEqual([
+      'price_points.event_id',
+      'price_aggregates.open_price',
+      'indexer_state.last_processed_at',
+    ])
   })
 })

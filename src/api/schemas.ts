@@ -153,13 +153,13 @@ export const statusResponseSchema = {
     },
     schema: {
       type: ['object', 'null'],
-      required: ['valid', 'coreValid', 'missingTables', 'missingColumns', 'checkedAt'],
+      required: ['valid', 'coreValid', 'missingTableCount', 'missingColumnCount', 'checkedAt'],
       additionalProperties: false,
       properties: {
         valid: { type: 'boolean' },
         coreValid: { type: 'boolean' },
-        missingTables: { type: 'array', items: { type: 'string' } },
-        missingColumns: { type: 'array', items: { type: 'string' } },
+        missingTableCount: { type: 'integer' },
+        missingColumnCount: { type: 'integer' },
         checkedAt: { type: 'string' },
       },
     },

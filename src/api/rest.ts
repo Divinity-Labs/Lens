@@ -164,8 +164,8 @@ export async function registerRESTRoutes(app: FastifyInstance) {
             ? {
                 valid: cached.valid,
                 coreValid: cached.coreValid,
-                missingTables: cached.missingTables,
-                missingColumns: cached.missingColumns,
+                missingTableCount: cached.missingTables.length,
+                missingColumnCount: cached.missingColumns.length,
                 checkedAt: cached.checkedAt,
               }
             : null

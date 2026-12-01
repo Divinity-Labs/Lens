@@ -6,13 +6,21 @@ import { schema_missing_entities } from '../metrics'
 
 const log = createLogger('schema-verify')
 
-export const CORE_TABLES = new Set([
-  'price_points',
-  'pool_snapshots',
-  'price_aggregates',
-  'price_snapshots',
-  'indexer_state',
-])
+/**
+ * Explicit 28-column fatal set from `main`. Only missing one of these tables or
+ * columns stops startup; any other missing column (including nullable or
+ * newer columns on a core table) logs a warning instead so an adopted database
+ * does not crash-loop at boot.
+ */
+export const FATAL_COLUMNS: Record<string, ReadonlySet<string>> = {
+  price_points: new Set(['id', 'network', 'asset_a', 'asset_b', 'pair_key', 'source', 'price', 'timestamp']),
+  pool_snapshots: new Set(['id', 'network', 'pool_id', 'asset_a', 'asset_b', 'spot_price', 'timestamp']),
+  price_aggregates: new Set(['pair_key', 'network', 'window', 'bucket', 'vwap']),
+  price_snapshots: new Set(['pair', 'network', 'ts', 'price']),
+  indexer_state: new Set(['id', 'network', 'last_cursor', 'last_ledger']),
+}
+
+export const CORE_TABLES = new Set(Object.keys(FATAL_COLUMNS))
 
 export interface SchemaVerificationResult {
   valid: boolean
@@ -37,14 +45,22 @@ export const EXPECTED_SCHEMA: Record<string, string[]> = Object.fromEntries(
 
 let cachedVerification: SchemaVerificationResult | null = null
 
+function isFatalColumn(qualifiedColumn: string): boolean {
+  const dot = qualifiedColumn.indexOf('.')
+  if (dot === -1) return false
+  const table = qualifiedColumn.slice(0, dot)
+  const col = qualifiedColumn.slice(dot + 1)
+  return FATAL_COLUMNS[table]?.has(col) ?? false
+}
+
 function buildResult(
   missingTables: string[],
   missingColumns: string[],
 ): SchemaVerificationResult {
   const coreMissingTables = missingTables.filter((t) => CORE_TABLES.has(t))
   const nonCoreMissingTables = missingTables.filter((t) => !CORE_TABLES.has(t))
-  const coreMissingColumns = missingColumns.filter((c) => CORE_TABLES.has(c.split('.')[0]))
-  const nonCoreMissingColumns = missingColumns.filter((c) => !CORE_TABLES.has(c.split('.')[0]))
+  const coreMissingColumns = missingColumns.filter(isFatalColumn)
+  const nonCoreMissingColumns = missingColumns.filter((c) => !isFatalColumn(c))
 
   return {
     valid: missingTables.length === 0 && missingColumns.length === 0,
@@ -76,6 +92,8 @@ export async function verifyDatabaseSchema(
   const missingColumns: string[] = []
 
   try {
+    // Note: table_schema = 'public' is hard-coded, so a database using another
+    // schema would read as everything missing.
     const tableRes = await pool.query(
       `SELECT table_name
          FROM information_schema.tables
@@ -109,8 +127,9 @@ export async function verifyDatabaseSchema(
         }
       }
     }
-  } catch (_err) {
-    // If database connection fails or queries error, report invalid schema
+  } catch (err) {
+    // Log the real query/connection error rather than masking it as "all tables missing".
+    log.error({ err }, 'database schema verification query failed')
     const result = buildResult(Object.keys(expected), [])
     cachedVerification = result
     recordSchemaMetrics(result)
@@ -146,8 +165,8 @@ export class DatabaseSchemaMismatchError extends Error {
 
 /**
  * Asserts that the database schema matches expected models (#352).
- * Missing core tables/columns throw DatabaseSchemaMismatchError and stop startup.
- * Missing non-core tables/columns are logged clearly and allowed to continue.
+ * Missing core tables or fatal columns throw DatabaseSchemaMismatchError and stop startup.
+ * Any other missing tables or columns are logged clearly and allowed to continue.
  */
 export async function assertSchemaValid(
   pool: Pick<Pool, 'query'> = pgPool,
@@ -163,7 +182,7 @@ export async function assertSchemaValid(
         missingTables: result.nonCoreMissingTables,
         missingColumns: result.nonCoreMissingColumns,
       },
-      'database schema verification found missing non-core tables or columns; continuing startup',
+      'database schema verification found missing non-fatal tables or columns; continuing startup',
     )
   }
   return result

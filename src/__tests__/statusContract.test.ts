@@ -178,9 +178,11 @@ describe('GET /status contract & health separation (#273)', () => {
     expect(body.schema).toMatchObject({
       valid: false,
       coreValid: true,
-      missingTables: ['api_keys'],
-      missingColumns: [],
+      missingTableCount: 1,
+      missingColumnCount: 0,
     })
+    expect(body.schema.missingTables).toBeUndefined()
+    expect(body.schema.missingColumns).toBeUndefined()
     resetSchemaVerificationCache()
   })
 })
