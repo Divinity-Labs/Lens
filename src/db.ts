@@ -259,18 +259,20 @@ async function instrumentedQuery(args: any[]): Promise<any> {
 // A pooler that refuses the time limits: drop them and retry once. Covers both
 // pgPool.query (above) and callers that check out a client themselves. The
 // callback form is pg-pool's internal path and is left alone.
-const originalConnect = pgPool.connect.bind(pgPool)
-pgPool.connect = (async (...args: any[]) => {
-  if (args.length > 0) return (originalConnect as any)(...args)
-  try {
-    return await originalConnect()
-  } catch (err) {
-    if (isUnsupportedStartupParameterError(err) && disableStartupTimeouts(err)) {
+if (typeof pgPool.connect === 'function') {
+  const originalConnect = pgPool.connect.bind(pgPool)
+  pgPool.connect = (async (...args: any[]) => {
+    if (args.length > 0) return (originalConnect as any)(...args)
+    try {
       return await originalConnect()
+    } catch (err) {
+      if (isUnsupportedStartupParameterError(err) && disableStartupTimeouts(err)) {
+        return await originalConnect()
+      }
+      throw err
     }
-    throw err
-  }
-}) as any
+  }) as any
+}
 
 // Instrument pgPool acquire/error events
 pgPool.on('error', (err) => {
