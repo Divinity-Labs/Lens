@@ -973,9 +973,17 @@ function tvlWindowHours(value: number | null | undefined): number {
 
 /**
  * Renders a monetary figure the REST computation already produced as a decimal
- * string. This is intentionally not a numeric conversion: no parseFloat,
- * Number() or float cast happens at the GraphQL edge, so `Float`'s ~15-17
- * significant digits cannot truncate the value further.
+ * string.
+ *
+ * This calls `String(number)`, i.e. JavaScript's default number-to-string
+ * conversion. It does not perform an additional numeric conversion such as
+ * `parseFloat`/`Number()`, so the GraphQL edge does not narrow the value
+ * beyond what the REST computation already produced. However, `String(number)`
+ * is not a precision-preserving decimal formatter: very small or very large
+ * magnitudes may be rendered in scientific notation (e.g. `5e-7`), and the
+ * underlying binary floating-point value may not represent the exact decimal
+ * produced upstream. Monetary precision is therefore bounded by the `number`
+ * input, not expanded by this function.
  */
 function decimal(value: number): string {
   return String(value)

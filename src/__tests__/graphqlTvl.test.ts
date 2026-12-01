@@ -4,10 +4,16 @@ import Fastify, { type FastifyInstance } from 'fastify'
 const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
 
 vi.mock('../db', () => ({ pgPool: { query: mockQuery }, prisma: {} }))
-vi.mock('../redis', () => ({ getCachedPrice: vi.fn() }))
+vi.mock('../redis', () => ({
+  getCachedPrice: vi.fn(),
+  getCachedTvl: vi.fn().mockResolvedValue(null),
+  setCachedTvl: vi.fn().mockResolvedValue(undefined),
+  getCachedTvlHistory: vi.fn().mockResolvedValue(null),
+  setCachedTvlHistory: vi.fn().mockResolvedValue(undefined),
+}))
 vi.mock('../aggregator/vwap', () => ({ getAggregatedPrice: vi.fn() }))
 vi.mock('../aggregator/bestRoute', () => ({ getBestRoute: vi.fn() }))
-vi.mock('../config', () => ({ config: { pairs: [] }, activeNetwork: 'testnet' }))
+vi.mock('../config', () => ({ config: { pairs: [], cache: { tvlTtl: 120 } }, activeNetwork: 'testnet' }))
 
 import {
   registerGraphQL,
