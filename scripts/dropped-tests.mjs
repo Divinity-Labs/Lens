@@ -330,22 +330,118 @@ export function countTestCases(names) {
   return counts
 }
 
+/** Normalise a case entry into `{ file, name }`. */
+export function canonicalTestCase(entry) {
+  if (typeof entry === 'string') return { file: undefined, name: entry }
+  if (Array.isArray(entry)) {
+    const name = entry[1]
+    return {
+      file: entry[0] == null ? undefined : String(entry[0]),
+      name: name == null ? null : String(name),
+    }
+  }
+  const file =
+    entry?.file ?? entry?.path ?? entry?.filename ?? entry?.filePath ?? entry?.source
+  const name = entry?.name ?? entry?.title ?? entry?.test ?? entry?.case
+  return {
+    file: file == null ? undefined : String(file),
+    name: name == null ? null : String(name),
+  }
+}
+
+function countByName(names) {
+  const counts = new Map()
+  for (const name of names) {
+    if (name == null) continue
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return counts
+}
+
+function countsSubset(superset, subset) {
+  for (const [name, count] of subset) {
+    if ((superset.get(name) ?? 0) < count) return false
+  }
+  return true
+}
+
 /**
  * Cases present on the base more times than in the merge result.
  * Returns `{ baseCount, headCount, missing, missingCount }` where `missing`
  * is `[{ name, count }]` for the number of lost occurrences of each title.
  */
-export function compareTestCases(baseNames, headNames) {
-  const base = countTestCases(baseNames)
-  const head = countTestCases(headNames)
-  const missing = []
-  for (const [name, count] of base) {
-    const kept = head.get(name) ?? 0
-    if (kept < count) missing.push({ name, count: count - kept })
+export function compareTestCases(baseInput, headInput) {
+  const baseCases = (baseInput ?? []).map(canonicalTestCase)
+  const headCases = (headInput ?? []).map(canonicalTestCase)
+
+  const baseFiles = new Map()
+  for (const entry of baseCases) {
+    if (!baseFiles.has(entry.file)) baseFiles.set(entry.file, [])
+    baseFiles.get(entry.file).push(entry.name)
   }
+  const headFiles = new Map()
+  for (const entry of headCases) {
+    if (!headFiles.has(entry.file)) headFiles.set(entry.file, [])
+    headFiles.get(entry.file).push(entry.name)
+  }
+
+  const moved = new Map()
+  const usedHeadFiles = new Set()
+  const removedFiles = [...baseFiles.keys()].filter((file) => !headFiles.has(file))
+  for (const baseFile of removedFiles) {
+    const baseCounts = countByName(baseFiles.get(baseFile))
+    const candidates = [...headFiles.keys()].filter(
+      (file) => !baseFiles.has(file) && !usedHeadFiles.has(file),
+    )
+    let chosen = null
+    let chosenExtra = Infinity
+    for (const candidate of candidates) {
+      const headCounts = countByName(headFiles.get(candidate))
+      if (!countsSubset(headCounts, baseCounts)) continue
+      const extra = [...headCounts].reduce(
+        (total, [name, count]) => total + Math.max(0, count - (baseCounts.get(name) ?? 0)),
+        0,
+      )
+      if (extra < chosenExtra) {
+        chosen = candidate
+        chosenExtra = extra
+        if (extra === 0) break
+      }
+    }
+    if (chosen) {
+      moved.set(baseFile, chosen)
+      usedHeadFiles.add(chosen)
+    }
+  }
+
+  const missing = []
+  const pushMissing = (file, name, count) => {
+    const entry = { name, count }
+    if (file !== undefined) entry.file = file
+    missing.push(entry)
+  }
+
+  for (const [file, names] of baseFiles) {
+    if (!headFiles.has(file)) continue
+    const baseCounts = countByName(names)
+    const headCounts = countByName(headFiles.get(file))
+    for (const [name, count] of baseCounts) {
+      const kept = headCounts.get(name) ?? 0
+      if (kept < count) pushMissing(file, name, count - kept)
+    }
+  }
+
+  for (const baseFile of removedFiles) {
+    if (moved.has(baseFile)) continue
+    const baseCounts = countByName(baseFiles.get(baseFile))
+    for (const [name, count] of baseCounts) {
+      pushMissing(baseFile, name, count)
+    }
+  }
+
   return {
-    baseCount: baseNames.length,
-    headCount: headNames.length,
+    baseCount: baseCases.filter((entry) => entry.name != null).length,
+    headCount: headCases.filter((entry) => entry.name != null).length,
     missing,
     missingCount: missing.reduce((total, entry) => total + entry.count, 0),
   }

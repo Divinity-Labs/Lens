@@ -63,7 +63,7 @@ export function testFilesAt(ref) {
     .filter((file) => TEST_FILE.test(file))
 }
 
-/** Every test-case title in every test file at a ref. */
+/** Every test-case identity in every test file at a ref. */
 export function casesAt(ref) {
   const cases = []
   for (const file of testFilesAt(ref)) {
@@ -73,7 +73,12 @@ export function casesAt(ref) {
     } catch {
       continue
     }
-    cases.push(...extractTestCases(source))
+    const names = extractTestCases(source)
+    if (names.length === 0) {
+      cases.push({ file, name: null })
+    } else {
+      for (const name of names) cases.push({ file, name })
+    }
   }
   return cases
 }
@@ -121,8 +126,9 @@ export function run(base = DEFAULT_BASE, head = 'HEAD', log = console.log) {
   }
 
   log(`\n${result.missingCount} test case(s) on ${base} would be removed by merging:\n`)
-  for (const { name, count } of result.missing) {
-    log(`  - ${name}${count > 1 ? ` (x${count})` : ''}`)
+  for (const entry of result.missing) {
+    const fileSuffix = entry.file ? ` (${entry.file})` : ''
+    log(`  - ${entry.name}${entry.count > 1 ? ` (x${entry.count})` : ''}${fileSuffix}`)
   }
   log(
     '\nIf that is deliberate — the feature went away, the case was a duplicate,' +
