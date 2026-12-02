@@ -142,5 +142,24 @@ describe.skipIf(!runE2E)('Docker Compose end-to-end ingest → query', () => {
     expect(body.volume24h).toBeCloseTo(TEST_BASE_VOLUME, 6)
     expect(body.sources).toBe(1)
     expect(body.bestRoute).toBe('AMM')
+    const body = (await response.json()) as {
+      assetA: string
+      assetB: string
+      pairKey: string
+      price: number
+      ammPrice: number
+      bestRoute: string
+    }
+    console.log('E2E RESPONSE', { status: response.status, body })
+
+    expect(response.ok).toBe(true)
+    expect(body).toHaveProperty('assetA', 'XLM')
+    expect(body).toHaveProperty('assetB', 'USDC')
+    expect(body).toHaveProperty('pairKey', expect.stringContaining('USDC'))
+    expect(body).toHaveProperty('price')
+    expect(body.price).toBeGreaterThan(0)
+    expect(body).toHaveProperty('ammPrice')
+    expect(body.ammPrice).toBeGreaterThan(0)
+    expect(['SDEX', 'AMM', 'SPLIT', 'UNKNOWN']).toContain(body.bestRoute)
   })
 })
