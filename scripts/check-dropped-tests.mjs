@@ -24,11 +24,14 @@
  * is "missing" every case added since it forked, whether or not merging would
  * drop them. What matters is the tree that would actually land.
  *
- * Case identity is the title plus its multiplicity, repository-wide:
+ * Case identity is the file, the title and its multiplicity:
  *  - Duplicate titles are counted separately, so removing one of two copies is
  *    reported (a Set keyed by title silently ignored that).
- *  - Comparing titles across the repository rather than per file means renaming
- *    or moving a test file is not reported as a deletion when its cases remain.
+ *  - Counts are per file. A case removed from one file is reported even when a
+ *    case with the same title is added to another; counting across the whole
+ *    repository would let one cancel the other.
+ *  - Renaming or moving a whole test file is not a deletion: a removed file is
+ *    matched to one new file that still holds all of its cases.
  *  - `it.each` rows are one declaration with one title, not one case per row.
  *  - Constructs inside comments, strings, templates or regex literals are not
  *    cases; extraction lives in dropped-tests.mjs and is not a single regex.

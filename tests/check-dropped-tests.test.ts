@@ -216,6 +216,54 @@ describe('compareTestCases', () => {
     expect(result.missing).toEqual([{ name: 'same', count: 3 }])
   })
 
+  it('fails when a case leaves one file and the same title appears in another', () => {
+    // Both files exist on both sides, so this is not a rename: the case in
+    // a.test.ts is gone, and a same-named case in b.test.ts does not replace it.
+    // Counting titles across the whole repository would call this "kept".
+    const base = [
+      { file: 'tests/a.test.ts', name: 'shared title' },
+      { file: 'tests/a.test.ts', name: 'stays in a' },
+      { file: 'tests/b.test.ts', name: 'stays in b' },
+    ]
+    const head = [
+      { file: 'tests/a.test.ts', name: 'stays in a' },
+      { file: 'tests/b.test.ts', name: 'stays in b' },
+      { file: 'tests/b.test.ts', name: 'shared title' },
+    ]
+
+    const result = compareTestCases(base, head)
+
+    expect(result.missing).toEqual([{ name: 'shared title', count: 1, file: 'tests/a.test.ts' }])
+    expect(result.missingCount).toBe(1)
+  })
+
+  it('treats a whole-file rename as kept', () => {
+    const base = [
+      { file: 'tests/old.test.ts', name: 'first' },
+      { file: 'tests/old.test.ts', name: 'second' },
+    ]
+    const head = [
+      { file: 'tests/new.test.ts', name: 'first' },
+      { file: 'tests/new.test.ts', name: 'second' },
+    ]
+
+    expect(compareTestCases(base, head).missing).toEqual([])
+  })
+
+  it('counts a duplicate title per file, not across files', () => {
+    const base = [
+      { file: 'tests/a.test.ts', name: 'same' },
+      { file: 'tests/b.test.ts', name: 'same' },
+    ]
+    const head = [
+      { file: 'tests/b.test.ts', name: 'same' },
+      { file: 'tests/b.test.ts', name: 'same' },
+      { file: 'tests/a.test.ts', name: 'other' },
+    ]
+
+    expect(compareTestCases(base, head).missing).toEqual([{ name: 'same', count: 1, file: 'tests/a.test.ts' }])
+  })
+
   it('counts titles per declaration', () => {
     const counts = countTestCases(['a', 'a', 'b'])
 
