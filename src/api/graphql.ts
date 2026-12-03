@@ -19,6 +19,8 @@ import { getBestRoute } from '../aggregator/bestRoute'
 import { pgPool } from '../db'
 import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../config'
 import { parseAssetStr, getActivePairs } from '../pairsRegistry'
+// The one issuer-aware resolver, shared with REST (src/api/rest.ts).
+import { findWatchedPair as findPair } from '../utils/watchedPair'
 import { reflectorOracleAdapter } from '../ingest/oracles/reflector'
 import type { OracleAdapter } from '../ingest/oracles/adapter'
 import { compareOracles } from '../services/oracleComparison'
@@ -696,17 +698,6 @@ export function resolveGraphQLUiOptions(
   }
 }
 
-function findPair(assetA: string, assetB: string, pairs: readonly WatchedPair[] = config.pairs) {
-  const normalize = (a: string) => a.toLowerCase() === 'native' ? 'XLM' : a.split(':')[0].toUpperCase()
-  const cA = normalize(assetA)
-  const cB = normalize(assetB)
-  return pairs.find(p => {
-    const pA = p.assetA.code.toUpperCase()
-    const pB = p.assetB.code.toUpperCase()
-    return (cA === pA && cB === pB) || (cA === pB && cB === pA)
-  })
-}
-
 /**
  * Watched pairs for one network. The active network resolves against the
  * runtime pairs registry — the same list the `pairs` query serves — so a
@@ -912,7 +903,7 @@ export const resolvers = {
           )
         }
       }
-      const pair = findPair(assetA, assetB)
+      const pair = findPair(assetA, assetB, activeNetwork)
       if (!pair) {
         throw new ErrorWithProps(
           `Pair ${assetA}/${assetB} is not tracked on ${activeNetwork}`,
@@ -947,9 +938,33 @@ export const resolvers = {
       _: unknown,
       { assetA, assetB, amount }: { assetA: string; assetB: string; amount: number }
     ) {
-      const pair = findPair(assetA, assetB)
-      if (!pair) return null
-      return getBestRoute(pair.assetA, pair.assetB, pair.pairKey, amount)
+      // Validate the identifiers and amount before resolution, so a malformed
+      // request is INVALID_INPUT regardless of whether the pair is watched.
+      for (const [field, value] of [['assetA', assetA], ['assetB', assetB]] as const) {
+        if (!parseAssetStr(value)) {
+          throw new ErrorWithProps(
+            `Invalid ${field}: expected CODE or CODE:ISSUER, got "${value}"`,
+            { code: 'INVALID_INPUT', field },
+          )
+        }
+      }
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+        throw new ErrorWithProps('amount must be a positive finite number', {
+          code: 'INVALID_INPUT',
+          field: 'amount',
+        })
+      }
+
+      // Shared issuer-aware resolution with getPrice; an unknown pair is an
+      // error, never a successful null result.
+      const pair = findPair(assetA, assetB, activeNetwork)
+      if (!pair) {
+        throw new ErrorWithProps(
+          `Pair ${assetA}/${assetB} is not tracked on ${activeNetwork}`,
+          { code: 'PAIR_NOT_FOUND' },
+        )
+      }
+      return getBestRoute(pair.assetA, pair.assetB, pair.pairKey, amount, activeNetwork)
     }),
 
     getPriceHistory: withScope('read:history', async function (
@@ -1026,7 +1041,7 @@ export const resolvers = {
         }
       }
 
-      const pair = findPair(assetA, assetB, getNetworkConfig(net).pairs)
+      const pair = findPair(assetA, assetB, net)
       if (!pair) {
         throw new ErrorWithProps(
           `Pair ${assetA}/${assetB} is not tracked on ${net}`,
