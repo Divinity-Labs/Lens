@@ -14,13 +14,13 @@ const MAINNET_USDC = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
 // Testnet ships no default watched pair, so without this the pair list is empty
 // and every assertion below passes vacuously — including the one that is
 // supposed to fail loudly if the issuer is ignored again.
-let findPair: typeof import('../api/pairResolution').findPair
+let findPair: typeof import('../utils/watchedPair').findWatchedPair
 
 beforeAll(async () => {
   process.env.WATCHED_PAIRS_TESTNET = `USDC:${TESTNET_USDC}/XLM`
   vi.resetModules()
   // The shared resolver used by both REST and GraphQL, not a test-only copy.
-  ;({ findPair } = await import('../api/pairResolution'))
+  ;({ findWatchedPair: findPair } = await import('../utils/watchedPair'))
 }, 30000)
 
 describe('pair resolution honours the issuer', () => {
