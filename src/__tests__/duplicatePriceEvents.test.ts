@@ -106,13 +106,13 @@ describe('duplicate price writes through the shared writer', () => {
     const first = point()
     await writeVenuePricePoints('Aquarius', [first], pair as never, 'testnet')
     expect(publishPriceUpdate).toHaveBeenCalledTimes(1)
-    expect(dispatchPriceUpdate).toHaveBeenCalledTimes(1)
+    expect(dispatchPriceUpdate).not.toHaveBeenCalled() // #775: alerts are evaluated per pair, not per venue write
 
     const replay = { ...first, timestamp: new Date(first.timestamp.getTime()) }
     await writeVenuePricePoints('Aquarius', [replay], pair as never, 'testnet')
 
     expect(publishPriceUpdate).toHaveBeenCalledTimes(1)
-    expect(dispatchPriceUpdate).toHaveBeenCalledTimes(1)
+    expect(dispatchPriceUpdate).not.toHaveBeenCalled() // #775: alerts are evaluated per pair, not per venue write
     expect(fakeTable).toHaveLength(1)
 
     const duplicates = await price_points_duplicate_total.get()

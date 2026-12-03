@@ -182,7 +182,7 @@ describe('trades_ingested_total', () => {
     await ingestPair(pair as never, 'testnet')
     expect(byLabel(await samples('trades_ingested_total'), 'network')).toEqual({ testnet: 1 })
     expect(mocks.publishPriceUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.dispatchPriceUpdate).toHaveBeenCalledTimes(1)
+    expect(mocks.dispatchPriceUpdate).not.toHaveBeenCalled() // #775: alerts are evaluated per pair, not per venue write
 
     mocks.upsertPricePoints.mockImplementationOnce((points: any[]) => ({
       inserted: [],
@@ -193,7 +193,7 @@ describe('trades_ingested_total', () => {
 
     expect(byLabel(await samples('trades_ingested_total'), 'network')).toEqual({ testnet: 1 })
     expect(mocks.publishPriceUpdate).toHaveBeenCalledTimes(1)
-    expect(mocks.dispatchPriceUpdate).toHaveBeenCalledTimes(1)
+    expect(mocks.dispatchPriceUpdate).not.toHaveBeenCalled() // #775: alerts are evaluated per pair, not per venue write
   })
 })
 

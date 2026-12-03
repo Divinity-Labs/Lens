@@ -129,6 +129,8 @@ vi.mock('../src/ingester/restart', () => ({
 vi.mock('../src/health', () => ({ markBootComplete: h.markBootComplete }))
 vi.mock('../src/publish/publisher', () => ({ startSep40Publisher: h.startSep40Publisher }))
 vi.mock('../src/jobs/retentionStatus', () => ({ setRetentionPath: vi.fn() }))
+// The alert evaluator (#775) starts a timer at boot; this suite is about boot order, not alerts.
+vi.mock('../src/alerts/evaluator', () => ({ startAlertEvaluator: vi.fn(), stopAlertEvaluator: vi.fn() }))
 
 function never<T>(): Promise<T> {
   return new Promise<T>(() => {})

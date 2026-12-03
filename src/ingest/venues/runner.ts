@@ -1,7 +1,6 @@
 import { activeNetwork, type NetworkName } from '../../config'
 import { getActivePairs } from '../../pairsRegistry'
 import { upsertPricePoints } from '../../db'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import { runCycleWithDeadline } from '../cycleDeadline'
@@ -70,7 +69,7 @@ export async function writeVenuePricePoints(
   if (inserted.length === 0) return
 
   const latest = inserted[inserted.length - 1]
-  const { previousPrice, currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
+  const { currentPrice } = setLastPrice(venue, network, pair.pairKey, latest.price)
 
   publishPriceUpdate({
     pair: pair.pairKey,
@@ -84,16 +83,6 @@ export async function writeVenuePricePoints(
           : new Date().toISOString(),
     network,
   })
-
-  dispatchPriceUpdate({
-    assetA: pair.assetA.code,
-    assetB: pair.assetB.code,
-    previousPrice,
-    currentPrice,
-    network,
-  }).catch((err) =>
-    createLogger(`ingester:${venue.toLowerCase()}`).error({ err }, 'webhook dispatch error')
-  )
 }
 
 // ── Sleep Helper ──────────────────────────────────────────────────────────────

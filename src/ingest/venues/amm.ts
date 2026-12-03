@@ -2,7 +2,6 @@ import { amm_snapshots_total, trades_ingested_total, last_trade_timestamp, markI
 import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../../config'
 import { upsertPricePoints, getIndexerState, setIndexerCursor, prisma } from '../../db'
 import { resolvePageLedgers } from '../toid'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -171,7 +170,7 @@ export async function snapshotPool(
       if (inserted.length === 0) return
 
       const trackerKey = pair.pairKey
-      const { previousPrice } = setLastPrice('AMM', network, trackerKey, spotPrice)
+      setLastPrice('AMM', network, trackerKey, spotPrice)
 
       const latestSnapshot = inserted[inserted.length - 1]
       publishPriceUpdate({
@@ -186,13 +185,6 @@ export async function snapshotPool(
         network,
       })
 
-      dispatchPriceUpdate({
-        assetA: pair.assetA.code,
-        assetB: pair.assetB.code,
-        previousPrice,
-        currentPrice: spotPrice,
-        network,
-      }).catch((err) => log.error({ pool: pool.id, err }, 'webhook dispatch error'))
     }
   } catch (err) {
     log.error({ pool: pool.id, err }, 'snapshot error')
@@ -280,7 +272,7 @@ export async function ingestPoolTrades(
 
     const latest = inserted[inserted.length - 1]
     const trackerKey = pair.pairKey
-    const { previousPrice, currentPrice } = setLastPrice(
+    const { currentPrice } = setLastPrice(
       'AMM',
       network,
       trackerKey,
@@ -303,13 +295,6 @@ export async function ingestPoolTrades(
       network,
     })
 
-    dispatchPriceUpdate({
-      assetA: pair.assetA.code,
-      assetB: pair.assetB.code,
-      previousPrice,
-      currentPrice,
-      network,
-    }).catch((err) => log.error({ pool: pool.id, err }, 'webhook dispatch error'))
   } catch (err) {
     if (err instanceof HorizonRateLimitError) throw err
     log.error({ pool: pool.id, err }, 'trade ingest error')

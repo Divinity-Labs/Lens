@@ -4,7 +4,6 @@ import { config, activeNetwork, type NetworkName } from '../../config'
 import { getHorizonServer } from '../../network/clients'
 import { upsertPricePoints, getIndexerState, setIndexerCursor } from '../../db'
 import { resolvePageLedgers } from '../toid'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -159,7 +158,7 @@ export async function writeSdexPricePoints(
 
   const latest = inserted[inserted.length - 1]
   const trackerKey = pair.pairKey
-  const { previousPrice, currentPrice } = setLastPrice('SDEX', network, trackerKey, latest.price)
+  const { currentPrice } = setLastPrice('SDEX', network, trackerKey, latest.price)
 
   trades_ingested_total.inc({ pair: pair.pairKey, network }, inserted.length)
   last_trade_timestamp.set(
@@ -177,13 +176,6 @@ export async function writeSdexPricePoints(
     network,
   })
 
-  dispatchPriceUpdate({
-    assetA: pair.assetA.code,
-    assetB: pair.assetB.code,
-    previousPrice,
-    currentPrice,
-    network,
-  }).catch((err) => log.error({ pair: pair.pairKey, err }, 'webhook dispatch error'))
 }
 
 export async function ingestPair(pair: WatchedPair, network: NetworkName = activeNetwork, signal?: AbortSignal): Promise<void> {
