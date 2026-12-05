@@ -3,7 +3,7 @@
   "network": "mainnet",
   "capturedAt": "2026-11-26T10:01:20.075Z",
   "sourceUrl": "https://raw.githubusercontent.com/soroswap/token-list/main/tokenList.json",
-  "description": "Soroswap token list, factory get_pools, pool get_reserves and token decimals for XLM / USDC on mainnet (Soroban RPC).",
+  "description": "Soroswap token list, factory get_pair, pool get_reserves and token decimals for XLM / USDC on mainnet (Soroban RPC).",
   "exchanges": [
     {
       "key": "GET https://raw.githubusercontent.com/soroswap/token-list/main/tokenList.json",
