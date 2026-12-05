@@ -367,7 +367,7 @@ describe('GET /correlation', () => {
     expect(res.json().code).toBe('invalid_parameter')
   })
 
-  it('honors network parameter: resolves pairs and filters the query on that network', async () => {
+  it('honors network parameter and filters query by network', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] })
 
     const app = await buildApp()
