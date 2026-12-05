@@ -70,7 +70,9 @@ function installRecorder(): void {
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const method = (init?.method ?? 'GET').toUpperCase()
+    // Same method resolution as the replay transport, or a Request-object call
+    // would be recorded under a key replay never derives.
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
     const body = typeof init?.body === 'string' ? parseBody(init.body) : undefined
     const res = await realFetch(input, init)
     const text = await res.clone().text()
@@ -223,7 +225,7 @@ async function plans(): Promise<Capture[]> {
       name: 'xlm-usdc-mainnet',
       network: 'mainnet',
       description:
-        'Soroswap token list, factory get_pools, pool get_reserves and token decimals for XLM / USDC on mainnet (Soroban RPC).',
+        'Soroswap token list, factory get_pair, pool get_reserves and token decimals for XLM / USDC on mainnet (Soroban RPC).',
       // Not via soroswapAdapter.discover: the published token list moved from
       // `tokens[].address` to `assets[].contract`, which the adapter does not
       // read yet (tracked separately), so discovery stops before any RPC call.
@@ -314,8 +316,8 @@ async function main(): Promise<void> {
       failures++
       continue
     }
-    // De-duplicate repeated identical requests (a capture may poll twice) but
-    // keep their order: replay serves same-key exchanges in sequence.
+    // Repeated identical requests are kept, in order: replay serves same-key
+    // exchanges in sequence and repeats the last one.
     if (recorded.length === 0) {
       console.error(`✗ ${plan.venue}: no request reached the venue; nothing written`)
       failures++
