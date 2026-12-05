@@ -25,7 +25,7 @@ function toAsset(asset: { code: string; issuer: string | null }): Asset {
 function resolvePair(pairStr: string, network: NetworkName): WatchedPair {
   const active = getNetworkConfig(network).pairs.find(
     p => p.pairKey.toUpperCase() === pairStr.toUpperCase()
-  ) ?? getActivePairs().find(
+  ) ?? getActivePairs(network).find(
     p => p.pairKey.toUpperCase() === pairStr.toUpperCase()
   )
 
@@ -191,10 +191,10 @@ async function backfillSdexTrades(
           lastLedger: null,
         }
 
-        const derived = deriveSdexPricePoints(raw, pair)
+        const derived = deriveSdexPricePoints(raw, pair, { observedAtSource: 'ledger_close' })
         if (derived && derived.points.length > 0) {
-          const count = await upsertPricePoints(derived.points, network)
-          totalIngested += count
+          const { inserted } = await upsertPricePoints(derived.points, network)
+          totalIngested += inserted.length
         }
       }
 
@@ -270,6 +270,8 @@ async function backfillAmmTrades(
                 ? parseFloat(t.counter_amount) / parseFloat(t.base_amount)
                 : parseFloat(t.base_amount) / parseFloat(t.counter_amount)
 
+              const sourceTime = new Date(t.ledger_close_time)
+
               return {
                 assetA: pair.assetA.code,
                 assetB: pair.assetB.code,
@@ -280,13 +282,15 @@ async function backfillAmmTrades(
                 baseVolume: parseFloat(t.base_amount),
                 counterVolume: parseFloat(t.counter_amount),
                 ledger: ledgers[i],
-                timestamp: new Date(t.ledger_close_time),
+                observedAt: sourceTime,
+                sourceTime,
+                timestamp: sourceTime,
                 eventId: t.id,
               }
             })
 
-            const count = await upsertPricePoints(points, network)
-            totalIngested += count
+            const { inserted } = await upsertPricePoints(points, network)
+            totalIngested += inserted.length
           }
         }
 

@@ -24,7 +24,6 @@ import { price_rejected_total } from '../../metrics'
 import { getRpcServer } from '../../network/clients'
 import { upsertPricePoints } from '../../db'
 import { markIngestSuccess } from '../../metrics'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import { fetchWithTimeout } from '../../fetch'
@@ -106,8 +105,13 @@ export async function fetchSoroswapTokenList(
 // ── Pool discovery ────────────────────────────────────────────────────────────
 
 /**
- * Query the Soroswap factory contract's get_pools() to enumerate pool addresses
- * for a specific token pair. Returns an empty array on RPC failure.
+ * Ask the Soroswap factory for the pair contract of a token pair.
+ *
+ * The factory exposes `get_pair(token_a, token_b) -> Address`; it has no
+ * `get_pools`, and calling one fails simulation with `Error(WasmVm,
+ * MissingValue)` (#226: found when recording the mainnet fixture). A pair
+ * that does not exist also fails simulation. Either way this returns an
+ * empty array, so callers keep their string[] contract.
  */
 export async function fetchPoolsFromFactory(
   factoryAddress: string,
@@ -128,7 +132,7 @@ export async function fetchPoolsFromFactory(
     })
       .addOperation(
         factory.call(
-          'get_pools',
+          'get_pair',
           new Contract(tokenA).address().toScVal(),
           new Contract(tokenB).address().toScVal()
         )
@@ -139,14 +143,14 @@ export async function fetchPoolsFromFactory(
     const sim = await rpc.simulateTransaction(tx)
 
     if (SorobanRpc.Api.isSimulationError(sim)) {
-      log.debug({ tokenA, tokenB, error: sim.error }, 'get_pools simulation error')
+      log.debug({ tokenA, tokenB, error: sim.error }, 'get_pair simulation error')
       return []
     }
 
     if (!sim.result?.retval) return []
 
-    const pools = scValToNative(sim.result.retval) as string[]
-    return Array.isArray(pools) ? pools : []
+    const pair = scValToNative(sim.result.retval) as unknown
+    return typeof pair === 'string' && pair.length > 0 ? [pair] : []
   } catch (err) {
     log.debug({ err }, 'fetchPoolsFromFactory error')
     return []
@@ -368,7 +372,7 @@ export async function ingestPool(
     if (signal?.aborted) return
 
     const now = new Date()
-    const res = await upsertPricePoints(
+    const { inserted } = await upsertPricePoints(
       [
         {
           assetA: pair.assetA.code,
@@ -392,32 +396,29 @@ export async function ingestPool(
           eventId: `soroswap-${poolEntry.poolAddress}-${reserveA}-${reserveB}`,
         },
       ],
-      network
-    )
+        network
+      )
+
+    // The RPC poll succeeded even when the reserves were unchanged. Announce
+    // a price update only when a new observation was actually stored.
     markIngestSuccess('Soroswap', network)
-    const acceptedPoints: any[] = (res && typeof res === 'object' && 'acceptedPoints' in res)
-      ? (res as any).acceptedPoints
-      : [spotPrice]
+    if (inserted.length === 0) return
 
-    if (acceptedPoints.length > 0) {
-      const trackerKey = pair.pairKey
-      const { previousPrice } = setLastPrice('Soroswap', network, trackerKey, spotPrice)
+    const trackerKey = pair.pairKey
+    setLastPrice('Soroswap', network, trackerKey, spotPrice)
 
-      publishPriceUpdate({
-        pair: pair.pairKey,
-        price: spotPrice,
-        ts: new Date().toISOString(),
-        network,
-      })
+    publishPriceUpdate({
+      pair: pair.pairKey,
+      price: spotPrice,
+      ts: (
+        inserted[inserted.length - 1].sourceTime ??
+        inserted[inserted.length - 1].observedAt ??
+        inserted[inserted.length - 1].timestamp ??
+        new Date()
+      ).toISOString(),
+      network,
+    })
 
-      dispatchPriceUpdate({
-        assetA: pair.assetA.code,
-        assetB: pair.assetB.code,
-        previousPrice,
-        currentPrice: spotPrice,
-        network,
-      }).catch((err) => log.error({ pool: poolEntry.poolAddress, err }, 'webhook dispatch error'))
-    }
 
     log.info(
       { pair: pair.pairKey, pool: poolEntry.poolAddress, price: spotPrice },
@@ -497,6 +498,7 @@ export const soroswapAdapter: VenueAdapter<PoolEntry, [bigint, bigint]> = {
   name: 'Soroswap',
   kind: 'amm',
   source: 'soroswap_amm',
+  onChain: true,
   sourceTimeCapability: { status: 'unavailable' },
   classification: 'primary',
   type: 'AMM DEX',

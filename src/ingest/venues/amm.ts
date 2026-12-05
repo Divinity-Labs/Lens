@@ -2,7 +2,6 @@ import { amm_snapshots_total, trades_ingested_total, last_trade_timestamp, markI
 import { config, activeNetwork, getNetworkConfig, type NetworkName } from '../../config'
 import { upsertPricePoints, getIndexerState, setIndexerCursor, prisma } from '../../db'
 import { resolvePageLedgers } from '../toid'
-import { dispatchPriceUpdate } from '../../webhookDispatcher'
 import { publishPriceUpdate } from '../../events'
 import { createLogger } from '../../logger'
 import type { WatchedPair } from '../../types'
@@ -55,9 +54,11 @@ export async function fetchPools(
       ? `${pair.assetB.code}:${pair.assetB.issuer}`
       : 'native'
 
+    // Horizon's filter is one comma-separated `reserves` list. The array form
+    // `reserves[]=` is ignored, and Horizon then lists unrelated pools (#226:
+    // the recorded mainnet fixture came back with XLM/GOLDBANK, BLND/QUBIC...).
     const params = new URLSearchParams()
-    params.append('reserves[]', assetAStr)
-    params.append('reserves[]', assetBStr)
+    params.set('reserves', `${assetAStr},${assetBStr}`)
     params.set('limit', '10')
 
     const data = await fetchHorizonJson<any>(
@@ -69,7 +70,17 @@ export async function fetchPools(
       log.error({ pair: pair.pairKey }, 'failed to fetch pools: response has no _embedded.records')
       return fetchFailed(new Error('Horizon liquidity_pools response has no _embedded.records'))
     }
-    return fetchOk(data._embedded.records)
+    // Never trust the filter alone: snapshotPool prices every pool it is given
+    // as this pair, so a pool holding anything else would be written as an
+    // XLM/USDC price. Keep only pools whose two reserves are exactly the pair.
+    const wanted = [assetAStr, assetBStr].sort().join('|')
+    const pools = data._embedded.records.filter(
+      (p: any) =>
+        Array.isArray(p?.reserves) &&
+        p.reserves.length === 2 &&
+        p.reserves.map((r: any) => String(r?.asset)).sort().join('|') === wanted
+    )
+    return fetchOk(pools)
   } catch (err) {
     // A persistent 429 is raised, not logged and swallowed: the runner counts
     // it and backs the whole cycle off, which is the point of #348.
@@ -125,7 +136,7 @@ export async function snapshotPool(
     // Also record spot price as a price point (no volume — it's a snapshot, not a trade)
     if (spotPrice > 0) {
       const now = new Date()
-      const res = await upsertPricePoints(
+      const { inserted } = await upsertPricePoints(
         [
           {
             assetA: pair.assetA.code,
@@ -152,30 +163,28 @@ export async function snapshotPool(
         ],
         network
       )
+
+      // Unchanged pool state is a successful poll, not a new observation.
+      // Only a row that landed is announced to subscribers and webhooks.
       markIngestSuccess('AMM', network)
-      const acceptedPoints: any[] = (res && typeof res === 'object' && 'acceptedPoints' in res)
-        ? (res as any).acceptedPoints
-        : [spotPrice]
+      if (inserted.length === 0) return
 
-      if (acceptedPoints.length > 0) {
-        const trackerKey = pair.pairKey
-        const { previousPrice } = setLastPrice('AMM', network, trackerKey, spotPrice)
+      const trackerKey = pair.pairKey
+      setLastPrice('AMM', network, trackerKey, spotPrice)
 
-        publishPriceUpdate({
-          pair: pair.pairKey,
-          price: spotPrice,
-          ts: new Date().toISOString(),
-          network,
-        })
+      const latestSnapshot = inserted[inserted.length - 1]
+      publishPriceUpdate({
+        pair: pair.pairKey,
+        price: spotPrice,
+        ts: (
+          latestSnapshot.sourceTime ??
+          latestSnapshot.observedAt ??
+          latestSnapshot.timestamp ??
+          new Date()
+        ).toISOString(),
+        network,
+      })
 
-        dispatchPriceUpdate({
-          assetA: pair.assetA.code,
-          assetB: pair.assetB.code,
-          previousPrice,
-          currentPrice: spotPrice,
-          network,
-        }).catch((err) => log.error({ pool: pool.id, err }, 'webhook dispatch error'))
-      }
     }
   } catch (err) {
     log.error({ pool: pool.id, err }, 'snapshot error')
@@ -244,8 +253,6 @@ export async function ingestPoolTrades(
       }
     })
 
-    const trackerKey = pair.pairKey
-
     // Cycle-deadline checkpoint (#351), ahead of the write SEQUENCE: the page
     // upsert and the cursor advance below commit together, so a cycle
     // abandoned here skips both — never one without the other. The page is
@@ -253,47 +260,41 @@ export async function ingestPoolTrades(
     // on conflict, so dropping out early costs nothing but a refetch.
     if (signal?.aborted) return
 
-    const res = await upsertPricePoints(points, network)
+    const { inserted } = await upsertPricePoints(points, network)
+
+    // A replayed page still means Horizon answered; only inserted rows are new
+    // trades and only those get counters or price events.
     markIngestSuccess('AMM', network)
-    const acceptedPoints: any[] = (res && typeof res === 'object' && 'acceptedPoints' in res)
-      ? (res as any).acceptedPoints
-      : points
-
-    if (acceptedPoints.length > 0) {
-      const latest = acceptedPoints[acceptedPoints.length - 1]
-      const { previousPrice, currentPrice } = setLastPrice(
-        'AMM',
-        network,
-        trackerKey,
-        latest.price
-      )
-
-      trades_ingested_total.inc({ pair: pair.pairKey, network }, acceptedPoints.length)
-      const tradeTime = latest.sourceTime ?? latest.observedAt ?? latest.timestamp
-      last_trade_timestamp.set(
-        { pair: pair.pairKey, network },
-        Math.floor(tradeTime.getTime() / 1000)
-      )
-
-      publishPriceUpdate({
-        pair: pair.pairKey,
-        price: currentPrice,
-        ts: (latest.observedAt ?? latest.timestamp).toISOString(),
-        network,
-      })
-
-      dispatchPriceUpdate({
-        assetA: pair.assetA.code,
-        assetB: pair.assetB.code,
-        previousPrice,
-        currentPrice,
-        network,
-      }).catch((err) => log.error({ pool: pool.id, err }, 'webhook dispatch error'))
-    }
 
     const lastRecord = records[records.length - 1]
     await setIndexerCursor(stateId, lastRecord.paging_token, network, ledgers[ledgers.length - 1])
-    log.info({ pair: pair.pairKey, pool: pool.id, trades: points.length, accepted: acceptedPoints.length }, 'ingested pool trades')
+    if (inserted.length === 0) return
+
+    const latest = inserted[inserted.length - 1]
+    const trackerKey = pair.pairKey
+    const { currentPrice } = setLastPrice(
+      'AMM',
+      network,
+      trackerKey,
+      latest.price
+    )
+
+    trades_ingested_total.inc({ pair: pair.pairKey, network }, inserted.length)
+    last_trade_timestamp.set(
+      { pair: pair.pairKey, network },
+      Math.floor(
+        (latest.sourceTime ?? latest.observedAt ?? latest.timestamp ?? new Date()).getTime() / 1000
+      )
+    )
+    log.info({ pair: pair.pairKey, pool: pool.id, trades: inserted.length }, 'ingested pool trades')
+
+    publishPriceUpdate({
+      pair: pair.pairKey,
+      price: currentPrice,
+      ts: (latest.sourceTime ?? latest.observedAt ?? latest.timestamp ?? new Date()).toISOString(),
+      network,
+    })
+
   } catch (err) {
     if (err instanceof HorizonRateLimitError) throw err
     log.error({ pool: pool.id, err }, 'trade ingest error')
@@ -340,6 +341,7 @@ export const ammAdapter: VenueAdapter<any, any> = {
   name: 'AMM',
   kind: 'amm',
   source: 'AMM',
+  onChain: true,
   sourceTimeCapability: { status: 'provided', semantic: 'ledger_close' },
   classification: 'primary',
   type: 'Liquidity Pool',
