@@ -3524,18 +3524,19 @@
     "/v1/correlation": {
       "get": {
         "x-question": "Do these assets move together, or are they genuinely diversified?",
-        "x-example": "GET /correlation?asset=XLM&asset=USDC&window=30d&network=testnet",
+        "x-example": "GET /correlation?assets=XLM,EURC&quote=USDC&window=30d&network=testnet",
         "x-order": 26,
         "x-category": "Comparative Analytics & Market Quality",
         "operationId": "getCorrelation",
         "summary": "Compute price correlation matrix across a basket of assets over a window",
+        "description": "Every requested asset is priced in one quote asset, read only from the\none watched pair between that asset and the quote (the stored\ndirection is honoured; no cross rates are derived). Codes match\ncase-insensitively. Prices are bucketed in the database, one close per\nasset per bucket, and the Pearson coefficient is computed on\nbucket-to-bucket simple returns over intervals both assets share.\nA cell with no coefficient says why in `reason`: `ambiguous_asset`\n(the code matches more than one pair against the quote, e.g. two\nissuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair\nagainst the quote; listed in `unquotedAssets`), `no_data_in_window`\n(the pair exists but has no prices in the window),\n`insufficient_overlap`, or `zero_variance` (returns never change;\n`status: zero_variance`).\n",
         "security": [],
         "parameters": [
           {
             "name": "assets",
             "in": "query",
             "required": true,
-            "description": "Comma-separated or repeated asset codes (at least two)",
+            "description": "Comma-separated or repeated asset codes, at least two and at most ten. Must not include the quote asset.",
             "schema": {
               "oneOf": [
                 {
@@ -3549,7 +3550,19 @@
                 }
               ]
             },
-            "example": "XLM,USDC"
+            "example": "XLM,EURC"
+          },
+          {
+            "name": "quote",
+            "in": "query",
+            "required": false,
+            "description": "Asset code every requested asset is priced in. Defaults to USDC. Must not be one of the requested assets.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]{1,12}$",
+              "default": "USDC"
+            },
+            "example": "USDC"
           },
           {
             "name": "window",
@@ -3585,7 +3598,14 @@
             }
           },
           "400": {
-            "description": "Missing or invalid parameters"
+            "description": "Missing or invalid parameters, more than ten assets, or the quote asset listed in assets (invalid_parameter)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -8007,9 +8027,14 @@
         "required": [
           "network",
           "window",
+          "quote",
+          "method",
+          "bucketSeconds",
           "startTime",
           "endTime",
           "assets",
+          "unquotedAssets",
+          "ambiguousAssets",
           "matrix",
           "sampleCounts",
           "pairs"
@@ -8034,6 +8059,21 @@
               "30d"
             ]
           },
+          "quote": {
+            "type": "string",
+            "description": "Asset code every series is priced in"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "pearson_simple_returns"
+            ],
+            "description": "Pearson coefficient on bucket-to-bucket simple returns of the bucket close"
+          },
+          "bucketSeconds": {
+            "type": "integer",
+            "description": "Bucket width used for the series (60 up to 1h, 300 up to 24h, 3600 up to 7d, 14400 beyond)"
+          },
           "startTime": {
             "type": "string",
             "format": "date-time"
@@ -8046,6 +8086,23 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "unquotedAssets": {
+            "type": "array",
+            "description": "Requested assets with no watched pair against the quote",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ambiguousAssets": {
+            "type": "object",
+            "description": "Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "matrix": {
@@ -8061,7 +8118,7 @@
           },
           "sampleCounts": {
             "type": "object",
-            "description": "Overlapping sample count per pair",
+            "description": "Number of returns over shared intervals per pair",
             "additionalProperties": {
               "type": "object",
               "additionalProperties": {
@@ -8084,6 +8141,7 @@
           "assetB",
           "coefficient",
           "status",
+          "reason",
           "sampleCount",
           "provenance"
         ],
@@ -8098,14 +8156,28 @@
           "coefficient": {
             "type": "number",
             "nullable": true,
-            "description": "Pearson correlation coefficient between -1 and 1, or null if insufficient"
+            "description": "Pearson correlation coefficient of returns between -1 and 1, or null when it cannot be computed"
           },
           "status": {
             "type": "string",
             "enum": [
               "computed",
-              "insufficient"
+              "insufficient",
+              "zero_variance"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "ambiguous_asset",
+              "no_quote_pair",
+              "no_data_in_window",
+              "insufficient_overlap",
+              "zero_variance",
+              null
+            ],
+            "description": "Why the coefficient is null; null when computed"
           },
           "sampleCount": {
             "type": "integer"
