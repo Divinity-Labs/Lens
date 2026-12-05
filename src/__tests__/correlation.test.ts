@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Fastify from 'fastify'
 
-const { mockQuery } = vi.hoisted(() => ({
+const { mockQuery, mockActivePairs } = vi.hoisted(() => ({
   mockQuery: vi.fn(),
+  mockActivePairs: vi.fn(),
 }))
 
 vi.mock('../db', () => ({
@@ -10,6 +11,9 @@ vi.mock('../db', () => ({
 }))
 vi.mock('../config', () => ({
   activeNetwork: 'testnet',
+}))
+vi.mock('../pairsRegistry', () => ({
+  getActivePairs: mockActivePairs,
 }))
 
 import {
@@ -20,6 +24,7 @@ import {
   CORRELATION_METHOD,
   DEFAULT_CORRELATION_QUOTE,
   MAX_CORRELATION_ASSETS,
+  resolveQuotePairs,
 } from '../routes/correlation'
 import { registerNetworkSelector } from '../middleware/network'
 
@@ -30,6 +35,23 @@ async function buildApp() {
   await app.ready()
   return app
 }
+
+const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+const OTHER_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+
+function pair(a: string, aIssuer: string | null, b: string, bIssuer: string | null) {
+  const key = (c: string, i: string | null) => (i ? `${c}:${i}` : c)
+  return {
+    assetA: { code: a, issuer: aIssuer },
+    assetB: { code: b, issuer: bIssuer },
+    pairKey: `${key(a, aIssuer)}/${key(b, bIssuer)}`,
+  }
+}
+
+const XLM_USDC = pair('XLM', null, 'USDC', USDC_ISSUER)
+const EURC_USDC = pair('EURC', OTHER_ISSUER, 'USDC', USDC_ISSUER)
+/** Default watched pairs: XLM and EURC are each priced against one USDC. */
+const WATCHED = [XLM_USDC, EURC_USDC]
 
 const BUCKET_5M = 300
 const T0 = Date.parse('2026-01-01T00:00:00.000Z') / 1000 / BUCKET_5M
@@ -85,21 +107,28 @@ describe('CORRELATION_SQL', () => {
   const compact = CORRELATION_SQL.replace(/\s+/g, ' ')
 
   it('buckets in SQL so the API receives one row per asset per bucket', () => {
-    expect(compact).toContain('floor(EXTRACT(EPOCH FROM timestamp) / $5)::bigint AS bucket')
+    expect(compact).toContain('floor(EXTRACT(EPOCH FROM timestamp) / $6)::bigint AS bucket')
     expect(compact).toContain('GROUP BY asset, bucket')
   })
 
-  it('only admits pairs between a requested asset and the quote, so two quotes never mix', () => {
+  it('reads each asset only from its resolved pair_key, so the (network, pair_key, timestamp) index applies', () => {
+    expect(compact).toContain('unnest($2::text[], $3::text[]) AS r(pair_key, asset)')
+    expect(compact).toContain('JOIN price_points p ON p.pair_key = r.pair_key')
+    expect(compact).toContain('WHERE p.network = $1')
+    // The old filters that matched by code alone are gone.
+    expect(compact).not.toContain('asset_a = ANY(')
+  })
+
+  it('keeps only rows whose sides are exactly (asset, quote), comparing codes case-insensitively', () => {
     expect(compact).toContain(
-      '( (asset_a = ANY($3::text[]) AND asset_b = $4) OR (asset_b = ANY($3::text[]) AND asset_a = $4) )',
+      '( (upper(p.asset_a) = upper(r.asset) AND upper(p.asset_b) = $4) OR (upper(p.asset_b) = upper(r.asset) AND upper(p.asset_a) = $4) )',
     )
-    // The old loose filter that pulled in every pair touching an asset is gone.
-    expect(compact).not.toContain('asset_a = ANY($3::text[]) OR asset_b = ANY($3::text[])')
   })
 
   it('honours the stored direction (asset_b per asset_a) when pricing in the quote', () => {
-    expect(compact).toContain('CASE WHEN asset_b = $4 THEN asset_a ELSE asset_b END AS asset')
-    expect(compact).toContain('CASE WHEN asset_b = $4 THEN price::numeric ELSE 1 / price::numeric END AS quote_price')
+    expect(compact).toContain(
+      'CASE WHEN upper(p.asset_b) = $4 THEN p.price::numeric ELSE 1 / p.price::numeric END AS quote_price',
+    )
   })
 
   it('computes returns in numeric and never casts a price to float', () => {
@@ -108,9 +137,36 @@ describe('CORRELATION_SQL', () => {
   })
 })
 
+describe('resolveQuotePairs', () => {
+  it('matches codes case-insensitively on both sides', () => {
+    const yxlm = pair('yXLM', OTHER_ISSUER, 'USDC', USDC_ISSUER)
+    const r = resolveQuotePairs(['YXLM', 'XLM'], 'USDC', [yxlm, XLM_USDC])
+    expect(r.pairKeys.get('YXLM')).toBe(yxlm.pairKey)
+    expect(r.pairKeys.get('XLM')).toBe(XLM_USDC.pairKey)
+  })
+
+  it('refuses a code that matches more than one pair against the quote instead of pooling them', () => {
+    const otherUsdc = pair('XLM', null, 'USDC', OTHER_ISSUER)
+    const r = resolveQuotePairs(['XLM', 'EURC'], 'USDC', [XLM_USDC, otherUsdc, EURC_USDC])
+    expect(r.pairKeys.has('XLM')).toBe(false)
+    expect(r.ambiguous.XLM).toEqual([XLM_USDC.pairKey, otherUsdc.pairKey].sort())
+    expect(r.pairKeys.get('EURC')).toBe(EURC_USDC.pairKey)
+  })
+
+  it('finds a pair with the quote on either side, and ignores pairs between two requested assets', () => {
+    const usdcAqua = pair('USDC', USDC_ISSUER, 'AQUA', OTHER_ISSUER)
+    const xlmEurc = pair('XLM', null, 'EURC', OTHER_ISSUER)
+    const r = resolveQuotePairs(['AQUA', 'XLM', 'EURC'], 'USDC', [usdcAqua, xlmEurc])
+    expect(r.pairKeys.get('AQUA')).toBe(usdcAqua.pairKey)
+    expect(r.unquoted).toEqual(['XLM', 'EURC'])
+  })
+})
+
 describe('GET /correlation', () => {
   beforeEach(() => {
     mockQuery.mockReset()
+    mockActivePairs.mockReset()
+    mockActivePairs.mockReturnValue(WATCHED)
   })
 
   it('computes a hand-computed coefficient on bucket-to-bucket returns in one quote', async () => {
@@ -132,9 +188,12 @@ describe('GET /correlation', () => {
     expect(res.statusCode).toBe(200)
     const body = res.json()
     expect(body.quote).toBe('USDC')
+    expect(body.window).toBe('24h')
+    expect(body.network).toBe('testnet')
     expect(body.method).toBe(CORRELATION_METHOD)
     expect(body.bucketSeconds).toBe(BUCKET_5M)
     expect(body.unquotedAssets).toEqual([])
+    expect(body.ambiguousAssets).toEqual({})
     expect(body.matrix.XLM.EURC).toBe(0.920575)
     expect(body.matrix.EURC.XLM).toBe(0.920575)
     expect(body.matrix.XLM.XLM).toBe(1)
@@ -148,15 +207,18 @@ describe('GET /correlation', () => {
 
     const [sql, params] = mockQuery.mock.calls[0]
     expect(sql).toBe(CORRELATION_SQL)
+    expect(params[0]).toBe('testnet')
+    expect(params[1]).toEqual([XLM_USDC.pairKey, EURC_USDC.pairKey])
     expect(params[2]).toEqual(['XLM', 'EURC'])
     expect(params[3]).toBe('USDC')
-    expect(params[4]).toBe(BUCKET_5M)
+    expect(params[5]).toBe(BUCKET_5M)
+    expect(mockActivePairs).toHaveBeenCalledWith('testnet')
   })
 
   it('does not report -1 from the pair of the two requested assets; it says they cannot be compared in the quote', async () => {
-    // The only stored pair is USDC/XLM. Priced in EURC, neither side has a
-    // pair against the quote, so the query admits none of those rows.
-    mockQuery.mockResolvedValueOnce({ rows: [] })
+    // The only watched pair is XLM/USDC. Priced in EURC, neither side has a
+    // pair against the quote, so nothing is read at all.
+    mockActivePairs.mockReturnValue([XLM_USDC])
 
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: '/correlation?assets=XLM,USDC&quote=EURC' })
@@ -167,7 +229,52 @@ describe('GET /correlation', () => {
     expect(body.unquotedAssets).toEqual(['XLM', 'USDC'])
     const cell = body.pairs.find((p: any) => p.assetA === 'XLM' && p.assetB === 'USDC')
     expect(cell).toMatchObject({ coefficient: null, status: 'insufficient', reason: 'no_quote_pair' })
-    expect(mockQuery.mock.calls[0][1][3]).toBe('EURC')
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('refuses an asset whose code matches two pairs against the quote, and says which', async () => {
+    const otherUsdc = pair('XLM', null, 'USDC', OTHER_ISSUER)
+    mockActivePairs.mockReturnValue([XLM_USDC, otherUsdc, EURC_USDC])
+    mockQuery.mockResolvedValueOnce({ rows: bucketRows('EURC', [null, '0.02', '0.01', '0.03']) })
+
+    const app = await buildApp()
+    const body = (await app.inject({ method: 'GET', url: '/correlation?assets=XLM,EURC' })).json()
+
+    expect(body.ambiguousAssets).toEqual({ XLM: [XLM_USDC.pairKey, otherUsdc.pairKey].sort() })
+    expect(body.matrix.XLM.EURC).toBeNull()
+    const cell = body.pairs.find((p: any) => p.assetA === 'XLM' && p.assetB === 'EURC')
+    expect(cell).toMatchObject({ coefficient: null, status: 'insufficient', reason: 'ambiguous_asset' })
+    // Only EURC's pair is read; XLM's two pairs are never pooled into one series.
+    expect(mockQuery.mock.calls[0][1][1]).toEqual([EURC_USDC.pairKey])
+  })
+
+  it('matches a mixed-case code such as yXLM', async () => {
+    const yxlm = pair('yXLM', OTHER_ISSUER, 'USDC', USDC_ISSUER)
+    mockActivePairs.mockReturnValue([yxlm, XLM_USDC])
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        ...bucketRows('XLM', [null, '0.1', '-0.05', '0.2', '0']),
+        ...bucketRows('YXLM', [null, '0.11', '-0.04', '0.19', '0.01']),
+      ],
+    })
+
+    const app = await buildApp()
+    const body = (await app.inject({ method: 'GET', url: '/correlation?assets=yXLM,XLM' })).json()
+
+    expect(body.unquotedAssets).toEqual([])
+    expect(body.matrix.YXLM.XLM).not.toBeNull()
+    expect(mockQuery.mock.calls[0][1][1]).toEqual([yxlm.pairKey, XLM_USDC.pairKey])
+  })
+
+  it('says no_data_in_window, not no_quote_pair, when the pair exists but has no prices in the window', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: bucketRows('XLM', [null, '0.1', '-0.05', '0.2']) })
+
+    const app = await buildApp()
+    const body = (await app.inject({ method: 'GET', url: '/correlation?assets=XLM,EURC' })).json()
+
+    expect(body.unquotedAssets).toEqual([])
+    const cell = body.pairs.find((p: any) => p.assetA === 'XLM' && p.assetB === 'EURC')
+    expect(cell).toMatchObject({ coefficient: null, status: 'insufficient', reason: 'no_data_in_window' })
   })
 
   it('marks only the asset without a quote pair as unquoted', async () => {
@@ -221,6 +328,8 @@ describe('GET /correlation', () => {
 
     // Aligned returns: T0+1 and T0+4 only.
     expect(body.sampleCounts.XLM.EURC).toBe(2)
+    expect(body.matrix.XLM.EURC).toBeNull()
+    expect(body.matrix.EURC.XLM).toBeNull()
     const cell = body.pairs.find((p: any) => p.assetA === 'XLM' && p.assetB === 'EURC')
     expect(cell).toMatchObject({ coefficient: null, status: 'insufficient', reason: 'insufficient_overlap' })
   })
@@ -245,7 +354,6 @@ describe('GET /correlation', () => {
   })
 
   it('accepts exactly the maximum number of assets', async () => {
-    mockQuery.mockResolvedValueOnce({ rows: [] })
     const assets = Array.from({ length: MAX_CORRELATION_ASSETS }, (_, i) => `A${i}`).join(',')
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: `/correlation?assets=${assets}` })
@@ -259,7 +367,7 @@ describe('GET /correlation', () => {
     expect(res.json().code).toBe('invalid_parameter')
   })
 
-  it('honors network parameter and filters query by network', async () => {
+  it('honors network parameter: resolves pairs and filters the query on that network', async () => {
     mockQuery.mockResolvedValueOnce({ rows: [] })
 
     const app = await buildApp()
@@ -267,8 +375,9 @@ describe('GET /correlation', () => {
 
     expect(res.statusCode).toBe(200)
     expect(res.json().network).toBe('mainnet')
+    expect(mockActivePairs).toHaveBeenCalledWith('mainnet')
     expect(mockQuery).toHaveBeenCalledWith(
-      expect.stringContaining('WHERE network = $1'),
+      expect.stringContaining('WHERE p.network = $1'),
       expect.arrayContaining(['mainnet'])
     )
   })

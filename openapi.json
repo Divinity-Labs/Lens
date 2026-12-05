@@ -3529,7 +3529,7 @@
         "x-category": "Comparative Analytics & Market Quality",
         "operationId": "getCorrelation",
         "summary": "Compute price correlation matrix across a basket of assets over a window",
-        "description": "Every requested asset is priced in one quote asset, using only stored\npairs between that asset and the quote (the stored direction is\nhonoured; no cross rates are derived). Prices are bucketed in the\ndatabase, one close per asset per bucket, and the Pearson coefficient\nis computed on bucket-to-bucket simple returns over intervals both\nassets share. An asset with no pair against the quote gets\n`coefficient: null`, `status: insufficient`, `reason: no_quote_pair`.\nA series whose returns never change gets `coefficient: null`,\n`status: zero_variance`.\n",
+        "description": "Every requested asset is priced in one quote asset, read only from the\none watched pair between that asset and the quote (the stored\ndirection is honoured; no cross rates are derived). Codes match\ncase-insensitively. Prices are bucketed in the database, one close per\nasset per bucket, and the Pearson coefficient is computed on\nbucket-to-bucket simple returns over intervals both assets share.\nA cell with no coefficient says why in `reason`: `ambiguous_asset`\n(the code matches more than one pair against the quote, e.g. two\nissuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair\nagainst the quote; listed in `unquotedAssets`), `no_data_in_window`\n(the pair exists but has no prices in the window),\n`insufficient_overlap`, or `zero_variance` (returns never change;\n`status: zero_variance`).\n",
         "security": [],
         "parameters": [
           {
@@ -8034,6 +8034,7 @@
           "endTime",
           "assets",
           "unquotedAssets",
+          "ambiguousAssets",
           "matrix",
           "sampleCounts",
           "pairs"
@@ -8089,9 +8090,19 @@
           },
           "unquotedAssets": {
             "type": "array",
-            "description": "Requested assets with no pair against the quote in the window",
+            "description": "Requested assets with no watched pair against the quote",
             "items": {
               "type": "string"
+            }
+          },
+          "ambiguousAssets": {
+            "type": "object",
+            "description": "Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "matrix": {
@@ -8159,7 +8170,9 @@
             "type": "string",
             "nullable": true,
             "enum": [
+              "ambiguous_asset",
               "no_quote_pair",
+              "no_data_in_window",
               "insufficient_overlap",
               "zero_variance",
               null

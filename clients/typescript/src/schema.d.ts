@@ -708,15 +708,19 @@ export interface paths {
         };
         /**
          * Compute price correlation matrix across a basket of assets over a window
-         * @description Every requested asset is priced in one quote asset, using only stored
-         *     pairs between that asset and the quote (the stored direction is
-         *     honoured; no cross rates are derived). Prices are bucketed in the
-         *     database, one close per asset per bucket, and the Pearson coefficient
-         *     is computed on bucket-to-bucket simple returns over intervals both
-         *     assets share. An asset with no pair against the quote gets
-         *     `coefficient: null`, `status: insufficient`, `reason: no_quote_pair`.
-         *     A series whose returns never change gets `coefficient: null`,
-         *     `status: zero_variance`.
+         * @description Every requested asset is priced in one quote asset, read only from the
+         *     one watched pair between that asset and the quote (the stored
+         *     direction is honoured; no cross rates are derived). Codes match
+         *     case-insensitively. Prices are bucketed in the database, one close per
+         *     asset per bucket, and the Pearson coefficient is computed on
+         *     bucket-to-bucket simple returns over intervals both assets share.
+         *     A cell with no coefficient says why in `reason`: `ambiguous_asset`
+         *     (the code matches more than one pair against the quote, e.g. two
+         *     issuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair
+         *     against the quote; listed in `unquotedAssets`), `no_data_in_window`
+         *     (the pair exists but has no prices in the window),
+         *     `insufficient_overlap`, or `zero_variance` (returns never change;
+         *     `status: zero_variance`).
          */
         get: operations["getCorrelation"];
         put?: never;
@@ -1887,8 +1891,12 @@ export interface components {
             /** Format: date-time */
             endTime: string;
             assets: string[];
-            /** @description Requested assets with no pair against the quote in the window */
+            /** @description Requested assets with no watched pair against the quote */
             unquotedAssets: string[];
+            /** @description Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled. */
+            ambiguousAssets: {
+                [key: string]: string[];
+            };
             /** @description Symmetric correlation matrix keyed by asset pair */
             matrix: {
                 [key: string]: {
@@ -1914,7 +1922,7 @@ export interface components {
              * @description Why the coefficient is null; null when computed
              * @enum {string|null}
              */
-            reason: "no_quote_pair" | "insufficient_overlap" | "zero_variance" | null;
+            reason: "ambiguous_asset" | "no_quote_pair" | "no_data_in_window" | "insufficient_overlap" | "zero_variance" | null;
             sampleCount: number;
             provenance: {
                 sampleCount: number;
