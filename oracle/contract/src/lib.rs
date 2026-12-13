@@ -124,7 +124,7 @@ const MAX_HISTORY: u32 = 64;
 /// aggregates today, and low enough to keep a report's storage small.
 const MAX_VENUES: u32 = 16;
 /// Persistent-entry TTL policy: extend when an entry is within `THRESHOLD`
-/// ledgers of expiry, by `BUMP` ledgers (roughly 4 days at ~5 s per ledger).
+/// ledgers of expiry, by `BUMP` ledgers (roughly 2.3 days at ~5 s per ledger).
 const TTL_THRESHOLD: u32 = 5_000;
 const TTL_BUMP: u32 = 40_000;
 
@@ -261,6 +261,10 @@ impl Sep40OracleContract {
         storage.extend_ttl(&history_key, TTL_THRESHOLD, TTL_BUMP);
         storage.extend_ttl(&last_key, TTL_THRESHOLD, TTL_BUMP);
         storage.extend_ttl(&report_key, TTL_THRESHOLD, TTL_BUMP);
+        // The feed configuration lives in instance storage. Refresh it with
+        // every successful publish so an active feed cannot expire while its
+        // persistent price entries are being renewed.
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 
         // Enumerate this asset from `assets()` from now on.
         let mut assets: Vec<Asset> = env
