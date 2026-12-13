@@ -128,7 +128,7 @@ export async function calculateVenueVolumeShare(
       MAX(pp.timestamp) AS last_seen
     FROM price_points pp
     CROSS JOIN bounds
-    WHERE pp.network = $1
+      WHERE pp.network = $3
       AND pp.timestamp > bounds.start_time
       AND pp.timestamp <= bounds.end_time
     GROUP BY pp.source
