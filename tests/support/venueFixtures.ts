@@ -118,7 +118,7 @@ export function loadVenueFixture(venue: string, name: string): VenueFixture {
   return fixture
 }
 
-/** Every fixture file on disk, as [relative path, parsed JSON]. */
+/** Every fixture file on disk: venue directory, file name without `.json`, absolute path. */
 export function listVenueFixtureFiles(): Array<{ venue: string; name: string; file: string }> {
   if (!fs.existsSync(VENUE_FIXTURE_DIR)) return []
   return fs
