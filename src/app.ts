@@ -49,7 +49,7 @@ import { registerFiatRoutes } from './routes/fiat'
 import { registerGlobalRateLimit, parseGlobalRateLimit } from './middleware/globalRateLimit'
 import { getMetrics, rate_limit_rejections_total } from './metrics'
 import { loggerOptions, createDestination } from './logger'
-import { isPoolExhaustionError, recordPoolExhaustion } from './db'
+import { databaseErrorReply } from './db'
 import { createCorsDelegator, type CorsConfig } from './cors'
 
 /**
@@ -126,6 +126,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // #268: one policy no longer covers public reads, credentialed calls and the
   // admin surface. See src/cors.ts.
   await app.register(cors, { delegator: createCorsDelegator(options.corsConfig) })
+  // Per-route Cache-Control policy (issue #266) must run BEFORE registerETag so
+  // ETag routes inherit cachePolicyFor's policy (max-age, Vary, x402 private)
+  // rather than tripping ETag's fallback, and 304 replies keep those headers.
+  await app.register(registerCachePolicy)
   await app.register(registerETag)
   await app.register(compress)
 
@@ -242,11 +246,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   await app.register(registerX402)
 
-  // Per-route Cache-Control policy (issue #266) — every response carries a
-  // deliberate Cache-Control header. Registered before the routes so the
-  // onSend hook observes all of them.
-  await app.register(registerCachePolicy)
-
   await registerRESTRoutes(app)
   await registerWebhookRoutes(app)
   await registerCandleRoutes(app)
@@ -279,23 +278,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await registerGraphQL(app, options.graphqlUi)
   await registerWebSocket(app)
 
-  // Global error handler: catches unhandled errors, ensuring database pool exhaustion
-  // is diagnosed with distinct logging and metric incrementation rather than a generic 500.
-  // Every error body also carries the request id (issue #265) so a user reporting a
-  // problem can quote one short string.
-  app.setErrorHandler((error, req, reply) => {
-    if (isPoolExhaustionError(error)) {
-      recordPoolExhaustion(error, `http:${req.method}:${req.url}`)
-      return reply.status(503).send({
-        error: 'Service Unavailable',
-        message: 'Database connection pool exhausted. Please retry shortly.',
-        code: 'DB_POOL_EXHAUSTED',
-        requestId: req.id,
-      })
-    }
+  // Global error handler: database pool exhaustion and Postgres query timeouts
+  // become a distinct 503 with its own code (see databaseErrorReply) rather
+  // than a generic 500. Every error body also carries the request id (issue
+  // #265) so a user reporting a problem can quote one short string.
+  app.setErrorHandler((error: any, req, reply) => {
+    const dbReply = databaseErrorReply(error, `http:${req.method}:${req.url}`)
+    if (dbReply) return reply.status(dbReply.statusCode).send(dbReply.body)
 
     const statusCode =
-      typeof error.statusCode === 'number' && error.statusCode >= 400
+      typeof error?.statusCode === 'number' && error.statusCode >= 400
         ? error.statusCode
         : 500
 
@@ -307,8 +299,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
     return reply.status(statusCode).send({
       statusCode,
-      error: error.name || 'Error',
-      message: statusCode >= 500 ? 'Internal Server Error' : error.message,
+      error: error?.name || 'Error',
+      message: statusCode >= 500 ? 'Internal Server Error' : error?.message,
       requestId: req.id,
     })
   })

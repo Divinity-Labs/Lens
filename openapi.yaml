@@ -189,7 +189,11 @@ paths:
         - name: window
           in: query
           required: false
-          description: Historical lookback window in hours (default 24)
+          description: >-
+            Historical lookback window in hours (default 24). When the server
+            prunes old pool snapshots, the window is capped at that retention
+            period; the response's `window` field reports the window actually
+            used.
           schema:
             type: string
             default: 24
@@ -578,8 +582,13 @@ paths:
         - name: amount
           in: query
           required: false
+          description: >-
+            Positive finite decimal trade size (e.g. `1000` or `250.5`). Trailing
+            junk (`100abc`), non-finite values (`Infinity`, `1e999`), zero, and
+            negatives are rejected with `400 invalid_parameter`.
           schema:
             type: number
+            exclusiveMinimum: 0
             default: 1000
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
@@ -596,8 +605,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RouteInfo'
+        '400':
+          description: Invalid amount parameter
         '402':
           $ref: '#/components/responses/PaymentRequired'
+        '404':
+          description: Pair not watched
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -613,6 +626,11 @@ paths:
         Converts the asset USD price to a supported fiat currency using a dated static reference
         rate table (overridable via FIAT_RATES_JSON). Exposes rateTimestamp, rateAgeSeconds,
         stale, supportedCurrencies, and fiatRatesAsOf so callers can inspect rate freshness.
+        The USD leg is priced from a watched pair against a dollar stablecoin (USDC or USD),
+        named in `pair`; an asset with no such pair returns 404 (`unknown_pair`) and a
+        price-database failure returns 503 (`upstream_unavailable`) — no price is ever
+        fabricated. A dollar stablecoin itself sits at the peg (source `stablecoin_peg`)
+        with no observed price timestamp, so `priceAgeSeconds` is null for it.
       security: []
       parameters:
         - name: asset
@@ -641,6 +659,9 @@ paths:
                   - priceInFiat
                   - baseUsdPrice
                   - fiatPerUsd
+                  - pair
+                  - priceTimestamp
+                  - priceAgeSeconds
                   - crossLegs
                   - supportedCurrencies
                   - fiatRatesAsOf
@@ -657,8 +678,30 @@ paths:
                     type: number
                   baseUsdPrice:
                     type: number
+                    description: >-
+                      Price of one unit of the asset in USD, taken from the named dollar
+                      pair (`pair`) in the correct direction, or 1.0 for a dollar
+                      stablecoin at its peg. Never a hard-coded fallback.
                   fiatPerUsd:
                     type: number
+                  pair:
+                    type: string
+                    nullable: true
+                    description: >-
+                      The dollar-stablecoin pair the USD leg was priced from (e.g.
+                      XLM/USDC), or null when the asset is itself a dollar stablecoin.
+                  priceTimestamp:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: >-
+                      Timestamp of the newest price point used for the USD leg, or null
+                      for a dollar stablecoin at its peg (the peg is a convention, not
+                      an observation).
+                  priceAgeSeconds:
+                    type: integer
+                    nullable: true
+                    description: Age in seconds of the price used for the USD leg.
                   crossLegs:
                     type: array
                     items:
@@ -672,6 +715,9 @@ paths:
                           type: number
                         source:
                           type: string
+                        pair:
+                          type: string
+                          nullable: true
                         asOf:
                           type: string
                           format: date-time
@@ -694,8 +740,16 @@ paths:
                     type: boolean
         '400':
           description: Invalid parameters
+        '404':
+          description: >-
+            No dollar price exists for the asset (code `unknown_pair`): Lens has no
+            watched pair for it against a dollar stablecoin. No price is returned.
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: >-
+            The price database failed (code `upstream_unavailable`). No price is
+            returned.
 
   /v1/price/{assetA}/{assetB}/history:
     get:
@@ -736,6 +790,7 @@ paths:
           schema:
             type: integer
             default: 100
+            minimum: 1
             maximum: 1000
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
@@ -771,7 +826,9 @@ paths:
                     items:
                       $ref: '#/components/schemas/PriceBucket'
         '400':
-          description: Invalid parameters
+          description: Invalid window or limit parameter
+        '404':
+          description: Asset pair is not watched on this network
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -960,6 +1017,15 @@ paths:
             minimum: 1
             maximum: 5000
             default: 500
+        - $ref: '#/components/parameters/DecimalFormatHeader'
+        - name: decimals
+          in: query
+          required: false
+          description: Decimal formatting. Set to `string` for exact decimal strings.
+          schema:
+            type: string
+            enum: [number, string]
+            default: number
       responses:
         '200':
           description: Candle data
@@ -993,15 +1059,25 @@ paths:
                           type: string
                           format: date-time
                         open:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                         high:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                         low:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                         close:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                         volume:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                   nextCursor:
                     type: string
                     nullable: true
@@ -1105,6 +1181,15 @@ paths:
             maximum: 10000
             default: 1000
         - $ref: '#/components/parameters/NetworkQuery'
+        - $ref: '#/components/parameters/DecimalFormatHeader'
+        - name: decimals
+          in: query
+          required: false
+          description: Decimal formatting. Set to `string` for exact decimal strings.
+          schema:
+            type: string
+            enum: [number, string]
+            default: number
       responses:
         '200':
           description: >-
@@ -1166,9 +1251,13 @@ paths:
                           type: string
                           format: date-time
                         price:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                         volume:
-                          type: number
+                          oneOf:
+                            - type: number
+                            - type: string
                   nextCursor:
                     type: string
                     nullable: true
@@ -1311,8 +1400,13 @@ paths:
         - name: amount
           in: query
           required: false
+          description: >-
+            Positive finite decimal trade size (e.g. `1000` or `250.5`). Trailing
+            junk (`100abc`), non-finite values (`Infinity`, `1e999`), zero, and
+            negatives are rejected with `400 invalid_parameter`.
           schema:
             type: number
+            exclusiveMinimum: 0
             default: 1000
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
@@ -1504,12 +1598,11 @@ paths:
         - name: sampleInterval
           in: query
           required: false
-          description: Sampling grid width in seconds.
+          description: Optional fixed sampling grid width in seconds (omit for continuous event-time weighting).
           schema:
             type: integer
             minimum: 1
             maximum: 3600
-            default: 60
         - name: method
           in: query
           required: false
@@ -1856,7 +1949,7 @@ paths:
   /v1/dispersion/{assetA}/{assetB}:
     get:
       x-question: "The venues disagree on this pair — which one is the outlier?"
-      x-example: "GET /dispersion/XLM/USDC?network=testnet"
+      x-example: "GET /dispersion/XLM/USDC?network=mainnet"
       x-order: 28
       x-category: "Comparative Analytics & Market Quality"
       operationId: getPairDispersion
@@ -1864,7 +1957,12 @@ paths:
       description: >-
         Returns cross-venue price dispersion history and outlier attribution
         for a pair over time, including median, max absolute percentage deviation,
-        spread in basis points, and outlying venue.
+        spread in basis points, and outlying venue. The two assets are resolved
+        against the pairs watched on the requested network (`native` means XLM,
+        codes are case-insensitive, an issuer is honoured when given), and
+        `pairKey` in the response is the watched pair's stored key, e.g.
+        `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM`.
+        A pair that is not watched is a 404.
       security: []
       parameters:
         - name: assetA
@@ -1904,7 +2002,7 @@ paths:
             default: 50
             minimum: 1
             maximum: 500
-          description: Max number of history records to return
+          description: Max number of history records to return. Values above 500 are rejected with 400.
       responses:
         '200':
           description: Dispersion history and latest outlier attribution
@@ -1927,7 +2025,9 @@ paths:
                     items:
                       type: object
         '400':
-          description: Invalid request parameters
+          description: Invalid request parameters (including `from` later than `to`, or `limit` above 500)
+        '404':
+          description: Pair is not watched on the requested network (`unwatched_pair`)
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -1951,7 +2051,10 @@ paths:
           required: false
           schema:
             type: string
-          description: Optional pair key filter (e.g. XLM/USDC)
+          description: >-
+            Optional pair filter as `assetA/assetB` (e.g. XLM/USDC; each side a
+            code, `native` or CODE:ISSUER), resolved to the watched pair's key.
+            A pair that is not watched is a 404.
         - $ref: '#/components/parameters/NetworkQuery'
         - name: from
           in: query
@@ -1971,6 +2074,9 @@ paths:
           schema:
             type: integer
             default: 50
+            minimum: 1
+            maximum: 500
+          description: Max number of records to return. Values above 500 are rejected with 400.
       responses:
         '200':
           description: List of dispersion reconciliation records
@@ -1991,7 +2097,9 @@ paths:
                     items:
                       type: object
         '400':
-          description: Invalid request parameters
+          description: Invalid request parameters (including `from` later than `to`, or `limit` above 500)
+        '404':
+          description: Pair is not watched on the requested network (`unwatched_pair`)
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -2461,24 +2569,47 @@ paths:
   /v1/correlation:
     get:
       x-question: "Do these assets move together, or are they genuinely diversified?"
-      x-example: "GET /correlation?asset=XLM&asset=USDC&window=30d&network=testnet"
+      x-example: "GET /correlation?assets=XLM,EURC&quote=USDC&window=30d&network=testnet"
       x-order: 26
       x-category: "Comparative Analytics & Market Quality"
       operationId: getCorrelation
       summary: Compute price correlation matrix across a basket of assets over a window
+      description: |
+        Every requested asset is priced in one quote asset, read only from the
+        one watched pair between that asset and the quote (the stored
+        direction is honoured; no cross rates are derived). Codes match
+        case-insensitively. Prices are bucketed in the database, one close per
+        asset per bucket, and the Pearson coefficient is computed on
+        bucket-to-bucket simple returns over intervals both assets share.
+        A cell with no coefficient says why in `reason`: `ambiguous_asset`
+        (the code matches more than one pair against the quote, e.g. two
+        issuers; listed in `ambiguousAssets`), `no_quote_pair` (no pair
+        against the quote; listed in `unquotedAssets`), `no_data_in_window`
+        (the pair exists but has no prices in the window),
+        `insufficient_overlap`, or `zero_variance` (returns never change;
+        `status: zero_variance`).
       security: []
       parameters:
         - name: assets
           in: query
           required: true
-          description: Comma-separated or repeated asset codes (at least two)
+          description: Comma-separated or repeated asset codes, at least two and at most ten. Must not include the quote asset.
           schema:
             oneOf:
               - type: string
               - type: array
                 items:
                   type: string
-          example: XLM,USDC
+          example: XLM,EURC
+        - name: quote
+          in: query
+          required: false
+          description: Asset code every requested asset is priced in. Defaults to USDC. Must not be one of the requested assets.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9]{1,12}$'
+            default: USDC
+          example: USDC
         - name: window
           in: query
           required: false
@@ -2496,7 +2627,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/CorrelationResponse'
         '400':
-          description: Missing or invalid parameters
+          description: Missing or invalid parameters, more than ten assets, or the quote asset listed in assets (invalid_parameter)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -2701,6 +2836,8 @@ paths:
                 $ref: '#/components/schemas/WebhookCreatedResponse'
         '400':
           description: Invalid webhook definition
+        '404':
+          description: Pair not watched
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -3270,6 +3407,7 @@ components:
         - INVALID_PRICE
         - INTERNAL_ERROR
         - DB_POOL_EXHAUSTED
+        - DB_QUERY_TIMEOUT
     Error:
       type: object
       required: [error, code]
@@ -3829,6 +3967,8 @@ components:
             - type: number
             - type: string
         priceChange24h:
+          nullable: true
+          description: 24-hour percentage change vs a reference price observed 24 to 26 hours ago, or null when no price was observed in that range.
           oneOf:
             - type: number
             - type: string
@@ -4259,6 +4399,8 @@ components:
           type: integer
         sampleIntervalSeconds:
           type: integer
+          nullable: true
+          description: Requested fixed sampling interval in seconds, or null when using continuous event-time weighting.
         startTime:
           type: string
           format: date-time
@@ -4508,12 +4650,9 @@ components:
           format: date-time
         overall:
           type: object
-          required: [tradeCoverageRatio, totalIndexedTrades, totalNetworkTrades, assetsTracked, assetsWithActivity, status, venues]
+          required: [tradeCoverageRatio, totalIndexedTrades, totalNetworkTrades, assetsTracked, assetsWithActivity, excludedAssetCount, excludedAssets, status, reason, venues]
           properties:
             tradeCoverageRatio:
-              type: number
-              nullable: true
-            volumeCoverageRatio:
               type: number
               nullable: true
             totalIndexedTrades:
@@ -4524,6 +4663,20 @@ components:
               type: integer
             assetsWithActivity:
               type: integer
+            excludedAssetCount:
+              type: integer
+              description: Number of assets omitted from overall totals because Horizon data was incomplete.
+            excludedAssets:
+              type: array
+              description: Assets omitted from overall totals, with the Horizon failure reason.
+              items:
+                type: object
+                required: [asset, reason]
+                properties:
+                  asset:
+                    type: string
+                  reason:
+                    type: string
             status:
               type: string
               enum: [computed, unanswerable]
@@ -5188,7 +5341,7 @@ components:
 
     CorrelationResponse:
       type: object
-      required: [network, window, startTime, endTime, assets, matrix, sampleCounts, pairs]
+      required: [network, window, quote, method, bucketSeconds, startTime, endTime, assets, unquotedAssets, ambiguousAssets, matrix, sampleCounts, pairs]
       additionalProperties: false
       properties:
         network:
@@ -5197,6 +5350,16 @@ components:
         window:
           type: string
           enum: [5m, 15m, 1h, 24h, 7d, 30d]
+        quote:
+          type: string
+          description: Asset code every series is priced in
+        method:
+          type: string
+          enum: [pearson_simple_returns]
+          description: Pearson coefficient on bucket-to-bucket simple returns of the bucket close
+        bucketSeconds:
+          type: integer
+          description: Bucket width used for the series (60 up to 1h, 300 up to 24h, 3600 up to 7d, 14400 beyond)
         startTime:
           type: string
           format: date-time
@@ -5207,6 +5370,18 @@ components:
           type: array
           items:
             type: string
+        unquotedAssets:
+          type: array
+          description: Requested assets with no watched pair against the quote
+          items:
+            type: string
+        ambiguousAssets:
+          type: object
+          description: Requested assets whose code matches more than one pair against the quote, with those pair keys. They are refused rather than pooled.
+          additionalProperties:
+            type: array
+            items:
+              type: string
         matrix:
           type: object
           description: Symmetric correlation matrix keyed by asset pair
@@ -5217,7 +5392,7 @@ components:
               nullable: true
         sampleCounts:
           type: object
-          description: Overlapping sample count per pair
+          description: Number of returns over shared intervals per pair
           additionalProperties:
             type: object
             additionalProperties:
@@ -5229,7 +5404,7 @@ components:
 
     CorrelationCell:
       type: object
-      required: [assetA, assetB, coefficient, status, sampleCount, provenance]
+      required: [assetA, assetB, coefficient, status, reason, sampleCount, provenance]
       additionalProperties: false
       properties:
         assetA:
@@ -5239,10 +5414,15 @@ components:
         coefficient:
           type: number
           nullable: true
-          description: Pearson correlation coefficient between -1 and 1, or null if insufficient
+          description: Pearson correlation coefficient of returns between -1 and 1, or null when it cannot be computed
         status:
           type: string
-          enum: [computed, insufficient]
+          enum: [computed, insufficient, zero_variance]
+        reason:
+          type: string
+          nullable: true
+          enum: [ambiguous_asset, no_quote_pair, no_data_in_window, insufficient_overlap, zero_variance, null]
+          description: Why the coefficient is null; null when computed
         sampleCount:
           type: integer
         provenance:
@@ -5406,13 +5586,25 @@ components:
 
     WebhookCreatedResponse:
       type: object
-      required: [id, secret]
+      required: [id, secret, assetA, assetB, network, threshold, direction]
       additionalProperties: false
       properties:
         id:
           type: string
         secret:
           type: string
+        assetA:
+          type: string
+        assetB:
+          type: string
+        network:
+          type: string
+          enum: [testnet, mainnet]
+        threshold:
+          type: number
+        direction:
+          type: string
+          enum: [above, below]
 
     UsageResponse:
       type: object
