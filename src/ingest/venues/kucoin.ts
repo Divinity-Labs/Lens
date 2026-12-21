@@ -246,7 +246,10 @@ export async function ingestKuCoinPair(
   const creds = getKuCoinCredentials()
   if (!creds) return
 
-  const ticker = await fetchKuCoinTicker(pair.assetA.code, pair.assetB.code)
+  let ticker = await fetchKuCoinTicker(pair.assetA.code, pair.assetB.code)
+  if (!ticker) {
+    ticker = await fetchKuCoinTicker(pair.assetB.code, pair.assetA.code)
+  }
   if (!ticker) return
   if (signal?.aborted) return
 

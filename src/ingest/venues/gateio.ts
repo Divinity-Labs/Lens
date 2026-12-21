@@ -244,7 +244,10 @@ export async function ingestGateioPair(
   const creds = getGateioCredentials()
   if (!creds) return
 
-  const ticker = await fetchGateioTicker(pair.assetA.code, pair.assetB.code)
+  let ticker = await fetchGateioTicker(pair.assetA.code, pair.assetB.code)
+  if (!ticker) {
+    ticker = await fetchGateioTicker(pair.assetB.code, pair.assetA.code)
+  }
   if (!ticker) return
   if (signal?.aborted) return
 
