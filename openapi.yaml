@@ -30,6 +30,11 @@ info:
     (`/admin/*`), mutations and error responses are `no-store` and must never
     sit in a shared cache.
 
+    Request tracing: every response carries an `x-request-id` header. An
+    inbound `x-request-id` request header is honoured; otherwise one is
+    generated. The same id appears on every log line for that request and in
+    error bodies as `requestId`, so a user can quote one short string.
+
     Data Quality Guarantees: see `docs/data-quality.md` for explicit SLAs
     and guarantees on freshness (e.g. 300s staleness bound), completeness,
     precision (PostgreSQL Decimal(36,18) and negotiated string serialization),
@@ -284,6 +289,7 @@ paths:
       x-category: "System Health & Venue Infrastructure"
       security: []
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
         '200':
@@ -291,6 +297,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -461,6 +469,7 @@ paths:
           schema:
             type: string
           example: USDC
+        - $ref: '#/components/parameters/RequestId'
         - name: staleThreshold
           in: query
           required: false
@@ -476,6 +485,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -579,6 +590,7 @@ paths:
             type: number
             exclusiveMinimum: 0
             default: 1000
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/DecimalFormatHeader'
       responses:
@@ -587,6 +599,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -778,6 +792,7 @@ paths:
             default: 100
             minimum: 1
             maximum: 1000
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/DecimalFormatHeader'
       responses:
@@ -786,6 +801,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -830,6 +847,7 @@ paths:
       security:
         - x402: []
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/CursorQuery'
         - name: limit
@@ -847,6 +865,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -986,6 +1006,7 @@ paths:
           schema:
             type: string
             format: date-time
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/CursorQuery'
         - name: limit
           in: query
@@ -1011,6 +1032,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1144,6 +1167,7 @@ paths:
             type: string
             enum: [json, csv]
             default: json
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/CursorQuery'
         - name: limit
           in: query
@@ -1173,6 +1197,10 @@ paths:
             page, the response carries X-Next-Cursor (pass it back as
             ?cursor=) and X-Has-More: true.
           headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
             X-Next-Cursor:
               description: Opaque cursor for the next page; absent on the last page.
               schema:
@@ -1256,6 +1284,7 @@ paths:
       x-category: "Market Overview & Liquidity Pools"
       security: []
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/CursorQuery'
         - name: limit
@@ -1273,6 +1302,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1377,6 +1408,7 @@ paths:
             type: number
             exclusiveMinimum: 0
             default: 1000
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/DecimalFormatHeader'
       responses:
@@ -1385,6 +1417,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1446,11 +1480,15 @@ paths:
             minimum: 0.001
             maximum: 0.1
             default: 0.01
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/DecimalFormatHeader'
       responses:
         '200':
           description: Book levels with per-venue provenance; unavailable venues are identified in the response.
+          headers:
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1579,6 +1617,7 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
         - $ref: '#/components/parameters/DecimalFormatHeader'
       responses:
@@ -1587,6 +1626,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1646,6 +1687,7 @@ paths:
             type: string
             enum: [iqr, modified_zscore]
             default: iqr
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/DecimalFormatHeader'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
@@ -1654,6 +1696,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1706,6 +1750,7 @@ paths:
             type: string
             enum: [24h, 7d, 30d]
             default: 24h
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
         '200':
@@ -1713,6 +1758,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -1834,6 +1881,7 @@ paths:
             type: string
             enum: [5m, 15m, 1h, 24h]
             default: 5m
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
         '200':
@@ -1841,6 +1889,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2078,6 +2128,7 @@ paths:
           schema:
             type: string
           example: XLM
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
         '200':
@@ -2085,6 +2136,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2317,6 +2370,7 @@ paths:
             minimum: 1
             maximum: 100
             default: 20
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/NetworkQuery'
       responses:
         '200':
@@ -2324,6 +2378,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2406,12 +2462,15 @@ paths:
           schema:
             type: string
             default: USD
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Benchmark statistics
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2489,12 +2548,15 @@ paths:
           style: form
           explode: true
           example: [0.6, 0.4]
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Basket price or error with reason when price data is missing
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2626,12 +2688,15 @@ paths:
             type: integer
             minimum: 0
             default: 0
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Paginated catalog page
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2807,12 +2872,16 @@ paths:
       x-category: "System Health & Venue Infrastructure"
       security:
         - apiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Usage summary for the authenticated key
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2856,12 +2925,16 @@ paths:
       x-order: 48
       x-category: "Automation, Discovery & Payments"
       security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: Supported payment kinds and extensions
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -2961,12 +3034,15 @@ paths:
           required: false
           schema:
             type: string
+        - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
           description: GraphQL result
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
           content:
             application/json:
               schema:
@@ -3150,6 +3226,17 @@ components:
         `Authorization: Bearer <key>`.
 
   parameters:
+    RequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: >-
+        Caller-supplied request id. When present it is echoed on the response
+        and used on every log line for the request; when absent one is
+        generated. Either way the value is returned in the `x-request-id`
+        response header and in error bodies as `requestId`.
+      schema:
+        type: string
     DecimalFormatHeader:
       name: X-Decimal-Format
       in: header
@@ -3164,7 +3251,6 @@ components:
         type: string
         enum: [number, string]
         default: number
-
     NetworkQuery:
       name: network
       in: query
@@ -3217,6 +3303,8 @@ components:
                 type: string
               description:
                 type: string
+              requestId:
+                type: string
     TooManyRequests:
       description: Rate limit exceeded
       headers:
@@ -3241,6 +3329,8 @@ components:
                 type: string
               retryAfter:
                 type: string
+              requestId:
+                type: string
     InternalServerError:
       description: Internal server error
       content:
@@ -3259,6 +3349,13 @@ components:
                 type: string
 
   headers:
+    RequestId:
+      description: >-
+        The request id for this request — the inbound `x-request-id` when one
+        was supplied, otherwise a generated id. Also present in error bodies
+        as `requestId`.
+      schema:
+        type: string
     CacheControl:
       description: >-
         Per-route cache policy (see "Cache policy" in the API description).
