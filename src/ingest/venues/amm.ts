@@ -255,7 +255,6 @@ export async function ingestPoolTrades(
         sourceTime,
         timestamp: now,
         eventId: t.id,
-        txHash: typeof (t.transaction_hash ?? t.tx_hash ?? t.txHash) === 'string' ? (t.transaction_hash ?? t.tx_hash ?? t.txHash) : undefined,
       }
     })
 
@@ -311,7 +310,6 @@ export async function ingestPoolTrades(
         pairKey: canonicalPairKey,
         venue: 'AMM',
         realisedPrice: currentPrice,
-        txHash: latest.txHash,
         timestamp: tradeTime,
       }).catch((err) => log.debug({ pool: pool.id, pair: pair.pairKey, err }, 'failed to record AMM accuracy observation'))
     }

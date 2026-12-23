@@ -7,15 +7,18 @@ import type { ScheduledJobDefinition } from './scheduledJob'
 
 const log = createLogger('job:accuracy-retention')
 
+function resolvePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  const trimmed = raw?.trim()
+  if (!trimmed) return fallback
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+}
+
 /** Recommendation quotes and matched trade prints older than this many days are pruned. */
-export const ACCURACY_RETENTION_DAYS = Number(
-  process.env.ACCURACY_RETENTION_DAYS ?? 30
-)
+export const ACCURACY_RETENTION_DAYS = resolvePositiveIntEnv(process.env.ACCURACY_RETENTION_DAYS, 30)
 
 /** Maximum rows removed by one database statement during a retention run. */
-export const ACCURACY_PRUNE_BATCH_SIZE = Number(
-  process.env.ACCURACY_PRUNE_BATCH_SIZE ?? 1_000
-)
+export const ACCURACY_PRUNE_BATCH_SIZE = resolvePositiveIntEnv(process.env.ACCURACY_PRUNE_BATCH_SIZE, 1_000)
 
 export interface AccuracyPruneProgress {
   network: NetworkName

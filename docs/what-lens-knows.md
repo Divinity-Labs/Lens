@@ -69,7 +69,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 | 30 | Is this stablecoin still holding its peg? | `GET /v1/pegs` | `GET /pegs?network=testnet` | Comparative Analytics & Market Quality |
 | 31 | How much of the market can Lens actually see? | `GET /v1/coverage` | `GET /coverage?network=testnet` | Comparative Analytics & Market Quality |
 | 32 | For one asset, which venues is Lens watching and how much do they cover? | `GET /v1/coverage/:asset` | `GET /coverage/XLM?network=testnet` | Comparative Analytics & Market Quality |
-| 33 | How accurate were Lens routing and price predictions compared to realised trades? | `GET /v1/accuracy` | `GET /accuracy?pair=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM&window=1440&network=testnet` | Comparative Analytics & Market Quality |
+| 33 | What is the distance between a quote and the next market price for Lens routing and price predictions? | `GET /v1/accuracy` | `GET /accuracy?pair=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM&window=1440&network=testnet` | Comparative Analytics & Market Quality |
 | 34 | What are the historical OHLCV candlestick bars for a trading pair? | `GET /v1/candles/:assetA/:assetB` | `GET /candles/XLM/USDC?interval=1h&network=testnet` | Historical Trends & Robust Averages |
 | 35 | What were the historical price buckets for a pair over a recent window? | `GET /v1/price/:assetA/:assetB/history` | `GET /price/XLM/USDC/history?window=1h&network=testnet` | Historical Trends & Robust Averages |
 | 36 | Where can I query raw 1-minute historical snapshots or export them as CSV? | `GET /v1/prices/history` | `GET /prices/history?pair=XLM/USDC&interval=1m&network=testnet` | Historical Trends & Robust Averages |
@@ -141,7 +141,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 | **Is this stablecoin still holding its peg?** | `GET /v1/pegs` | `GET /pegs?network=testnet` | Get peg deviation and window statistics for all configured pegged assets |
 | **How much of the market can Lens actually see?** | `GET /v1/coverage` | `GET /coverage?network=testnet` | Get overall market coverage ratio and cross-venue activity |
 | **For one asset, which venues is Lens watching and how much do they cover?** | `GET /v1/coverage/:asset` | `GET /coverage/XLM?network=testnet` | Get market coverage ratio and venue breakdown for a specific asset |
-| **How accurate were Lens routing and price predictions compared to realised trades?** | `GET /v1/accuracy` | `GET /accuracy?pair=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM&window=1440&network=testnet` | Get recommendation accuracy reports comparing quotes to realised executions |
+| **What is the distance between a quote and the next market price for Lens routing and price predictions?** | `GET /v1/accuracy` | `GET /accuracy?pair=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM&window=1440&network=testnet` | Get recommendation accuracy reports measuring the distance between a quote and the next market price |
 
 ### Historical Trends & Robust Averages
 

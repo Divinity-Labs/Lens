@@ -27,7 +27,6 @@ export interface RecordExecutionParams {
   realisedPrice: number
   realisedSlippage?: number
   quoteId?: string
-  txHash?: string
   timestamp?: Date
 }
 
@@ -79,7 +78,6 @@ export async function recordRealisedExecution(params: RecordExecutionParams) {
       realisedPrice: params.realisedPrice,
       realisedSlippage: params.realisedSlippage,
       quoteId: params.quoteId,
-      txHash: params.txHash,
       timestamp: params.timestamp ?? new Date(),
     },
   })
@@ -97,7 +95,6 @@ export async function recordObservedExecutionFromIngest(params: {
   pairKey: string
   venue: string
   realisedPrice: number
-  txHash?: string
   timestamp?: Date
 }) {
   if (!Number.isFinite(params.realisedPrice) || params.realisedPrice <= 0) return null
@@ -141,7 +138,6 @@ export async function recordObservedExecutionFromIngest(params: {
     realisedPrice: params.realisedPrice,
     realisedSlippage,
     quoteId: unmatchedQuote.id,
-    txHash: params.txHash,
     timestamp: observedAt,
   })
 }

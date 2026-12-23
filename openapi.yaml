@@ -3032,12 +3032,12 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
   /v1/accuracy:
     get:
-      x-question: "How accurate were Lens routing and price predictions compared to realised trades?"
+      x-question: "What is the distance between a quote and the next market price for Lens routing and price predictions?"
       x-example: "GET /accuracy?pair=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN/XLM&window=1440&network=testnet"
       x-order: 33
       x-category: "Comparative Analytics & Market Quality"
       operationId: getAccuracy
-      summary: Get recommendation accuracy reports comparing quotes to realised executions
+      summary: Get recommendation accuracy reports measuring the distance between a quote and the next market price
       description: Returns accuracy reports with deviation metrics and provenance for quotes versus actual trades.
       security: []
       parameters:
