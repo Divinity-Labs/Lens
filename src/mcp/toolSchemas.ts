@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { StrKey } from '@stellar/stellar-sdk';
 import { config } from '../config.js';
 import { queryNumber } from '../validation.js';
 
@@ -165,6 +166,95 @@ export const LENS_GET_SPREADS_ARGUMENTS_SCHEMA = z
   .strict();
 
 export type LensGetSpreadsArguments = z.infer<typeof LENS_GET_SPREADS_ARGUMENTS_SCHEMA>;
+
+/**
+ * #768 — asset discovery and verification tools.
+ * Match `GET /assets` and `GET /assets/:code` parameters while preserving
+ * strict boolean handling (`verified: false` stays `false`) and full Stellar
+ * G... issuer validation.
+ */
+export const LENS_LIST_ASSETS_ARGUMENTS_SCHEMA = z
+  .object({
+    network: networkArg,
+    code: z
+      .string()
+      .trim()
+      .min(1, 'code cannot be empty')
+      .optional()
+      .describe('Optional asset code filter (case-insensitive), e.g. USDC or XLM.'),
+    verified: z
+      .boolean()
+      .optional()
+      .describe(
+        'Optional verification filter. Pass true for verified assets only or false for unverified assets only; omit to return both.',
+      ),
+  })
+  .strict();
+
+export type LensListAssetsArguments = z.infer<typeof LENS_LIST_ASSETS_ARGUMENTS_SCHEMA>;
+
+const issuerArg = z
+  .string()
+  .refine(
+    (value) => {
+      const trimmed = value.trim();
+      return trimmed.toLowerCase() === 'native' || StrKey.isValidEd25519PublicKey(trimmed);
+    },
+    { message: 'issuer must be a valid Stellar account id: a 56-character G... address' },
+  )
+  .optional()
+  .describe(
+    'Optional full 56-character Stellar G... issuer address (or "native" for XLM). Required to disambiguate assets sharing the same code.',
+  );
+
+export const LENS_GET_ASSET_ARGUMENTS_SCHEMA = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .min(1, 'code cannot be empty')
+      .superRefine((value, ctx) => {
+        const parts = value.split(':');
+        if (parts.length > 2) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Asset code must be CODE or CODE:ISSUER with a single colon',
+          });
+          return;
+        }
+        if (parts[0].trim().length === 0) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'code cannot be empty',
+          });
+        }
+      })
+      .describe(
+        'Required asset code (e.g. USDC, XLM, or native) or canonical CODE:ISSUER form with a single colon.',
+      ),
+    issuer: issuerArg,
+    network: networkArg,
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.issuer !== undefined) return;
+    const parts = data.code.split(':');
+    if (parts.length === 2) {
+      const embeddedIssuer = parts[1].trim();
+      if (
+        embeddedIssuer.toLowerCase() !== 'native' &&
+        !StrKey.isValidEd25519PublicKey(embeddedIssuer)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['issuer'],
+          message: 'issuer must be a valid Stellar account id: a 56-character G... address',
+        });
+      }
+    }
+  });
+
+export type LensGetAssetArguments = z.infer<typeof LENS_GET_ASSET_ARGUMENTS_SCHEMA>;
 
 /**
  * Converts a Zod object schema into an MCP-compliant JSON schema dictionary.
