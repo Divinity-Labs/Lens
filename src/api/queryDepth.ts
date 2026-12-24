@@ -190,6 +190,8 @@ export function costlyRootFieldValidationRules(operationName?: string | null): V
  * introspection query keeps working; an operation with application selections
  * still measures those selections and cannot use introspection as a bypass.
  */
+export * from './queryComplexity'
+
 export function queryDepthValidationRules(
   maximumDepth: number,
   operationName?: string | null,
