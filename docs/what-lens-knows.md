@@ -39,7 +39,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 |---|---|---|---|---|
 | 1 | What is the current market price and 24-hour volume for an asset pair? | `GET /v1/price/:assetA/:assetB` | `GET /price/XLM/USDC?network=testnet` | Core Pricing & Trade Execution |
 | 2 | Where can I execute a swap for the best return at a given trade size? | `GET /v1/price/:assetA/:assetB/route` | `GET /price/XLM/USDC/route?amount=1000&network=testnet` | Core Pricing & Trade Execution |
-| 3 | What does the combined order book look like across SDEX and AMM liquidity pools? | `GET /v1/book/:assetA/:assetB` | `GET /book/XLM/USDC?depth=0.1&step=0.01&network=testnet` | Core Pricing & Trade Execution |
+| 3 | What does the combined order book look like across SDEX and AMM liquidity pools? | `GET /v1/book/:assetA/:assetB` | `GET /book/XLM/USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5?depth=0.1&step=0.01&network=testnet` | Core Pricing & Trade Execution |
 | 4 | What is the simulated order-book depth and expected slippage for a trade size? | `GET /v1/price/:assetA/:assetB/depth` | `GET /price/XLM/USDC/depth?amount=1000&network=testnet` | Core Pricing & Trade Execution |
 | 5 | How does slippage grow as my trade size increases? | `GET /v1/impact/:assetA/:assetB` | `GET /impact/XLM/USDC?network=testnet` | Core Pricing & Trade Execution |
 | 6 | What is this asset worth in my local currency, such as naira? | `GET /v1/price/:asset/fiat` | `GET /price/XLM/fiat?currency=NGN&network=testnet` | Core Pricing & Trade Execution |
@@ -74,7 +74,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 | 35 | Where can I query raw 1-minute historical snapshots or export them as CSV? | `GET /v1/prices/history` | `GET /prices/history?pair=XLM/USDC&interval=1m&network=testnet` | Historical Trends & Robust Averages |
 | 36 | What is the manipulation-resistant time-weighted average price (TWAP) for settlement? | `GET /v1/price/twap/:assetA/:assetB` | `GET /price/twap/XLM/USDC?window=60&sampleInterval=60&method=iqr&network=testnet` | Historical Trends & Robust Averages |
 | 37 | What is the volume-weighted average price (VWAP) across venues for a pair? | `GET /v1/price/vwap/:assetA/:assetB` | `GET /price/vwap/XLM/USDC?window=60&source=SDEX&method=iqr&network=testnet` | Historical Trends & Robust Averages |
-| 38 | How do I query multiple prices, routes, and analytics in a single GET request? | `GET /v1/graphql` | `GET /graphql?query=%7Bprice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D` | Multi-Query & Streaming |
+| 38 | How do I query multiple prices, routes, and analytics in a single GET request? | `GET /v1/graphql` | `GET /graphql?query=%7BgetPrice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D` | Multi-Query & Streaming |
 | 39 | How do I execute complex GraphQL operations or initiate WebSocket subscriptions? | `POST /v1/graphql` | `POST /graphql` | Multi-Query & Streaming |
 | 40 | Is the Lens indexer healthy, up to date, and what is the latest processed ledger? | `GET /v1/status` | `GET /status?network=testnet` | System Health & Venue Infrastructure |
 | 41 | Which venue adapters (order books, AMMs, oracles) are registered and live? | `GET /v1/venues/registry` | `GET /venues/registry?network=testnet` | System Health & Venue Infrastructure |
@@ -100,7 +100,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 |---|---|---|---|
 | **What is the current market price and 24-hour volume for an asset pair?** | `GET /v1/price/:assetA/:assetB` | `GET /price/XLM/USDC?network=testnet` | Get aggregated price for a pair |
 | **Where can I execute a swap for the best return at a given trade size?** | `GET /v1/price/:assetA/:assetB/route` | `GET /price/XLM/USDC/route?amount=1000&network=testnet` | Get best swap route for a pair and amount |
-| **What does the combined order book look like across SDEX and AMM liquidity pools?** | `GET /v1/book/:assetA/:assetB` | `GET /book/XLM/USDC?depth=0.1&step=0.01&network=testnet` | Get the aggregated SDEX and AMM price ladder for a pair |
+| **What does the combined order book look like across SDEX and AMM liquidity pools?** | `GET /v1/book/:assetA/:assetB` | `GET /book/XLM/USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5?depth=0.1&step=0.01&network=testnet` | Get the aggregated SDEX and AMM price ladder for a pair |
 | **What is the simulated order-book depth and expected slippage for a trade size?** | `GET /v1/price/:assetA/:assetB/depth` | `GET /price/XLM/USDC/depth?amount=1000&network=testnet` | Get order-book depth and execution slippage for a pair |
 | **How does slippage grow as my trade size increases?** | `GET /v1/impact/:assetA/:assetB` | `GET /impact/XLM/USDC?network=testnet` | Get an adaptive slippage impact curve for a pair |
 | **What is this asset worth in my local currency, such as naira?** | `GET /v1/price/:asset/fiat` | `GET /price/XLM/fiat?currency=NGN&network=testnet` | Convert asset price to fiat currency with NGN support (#290) |
@@ -155,7 +155,7 @@ A developer arriving at Lens does not browse by HTTP verb or path parameter. The
 
 | Question | Route | Example | Description |
 |---|---|---|---|
-| **How do I query multiple prices, routes, and analytics in a single GET request?** | `GET /v1/graphql` | `GET /graphql?query=%7Bprice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D` | Execute a GraphQL query over HTTP GET |
+| **How do I query multiple prices, routes, and analytics in a single GET request?** | `GET /v1/graphql` | `GET /graphql?query=%7BgetPrice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D` | Execute a GraphQL query over HTTP GET |
 | **How do I execute complex GraphQL operations or initiate WebSocket subscriptions?** | `POST /v1/graphql` | `POST /graphql` | Execute a GraphQL query, mutation or subscription handshake |
 
 ### System Health & Venue Infrastructure
