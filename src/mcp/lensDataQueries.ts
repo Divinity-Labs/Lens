@@ -13,8 +13,10 @@ import {
 } from '../services/screener'
 import { computeVolumes } from '../routes/volumes'
 import { computeSpreads } from '../routes/spreads'
+import { getTrackedAssets, resolveAssetMetadata } from '../services/assetMetadata'
 import type { LensDataQueries } from './lensTools.js'
 import type { LensMarketQueries } from './marketTools.js'
+import type { LensAssetQueries } from './assetTools.js'
 
 /**
  * The data layer behind the three Lens data tools (#409), built from the same
@@ -99,6 +101,27 @@ export function createLensMarketQueries(): LensMarketQueries {
 
     getSpreads(asset, window, network) {
       return computeSpreads(asset, window, network)
+    },
+  }
+}
+
+/**
+ * The asset-discovery and verification layer behind `lens_list_assets` and
+ * `lens_get_asset` (#768). Reuses the exact `getTrackedAssets` and
+ * `resolveAssetMetadata` functions behind `GET /assets` and `GET /assets/:code`
+ * so `assetMetadata.ts` (and its Prisma/Redis imports) stays out of the pure
+ * tool module.
+ */
+export function createLensAssetQueries(): LensAssetQueries {
+  return {
+    activeNetwork,
+
+    getTrackedAssets(network) {
+      return getTrackedAssets(network)
+    },
+
+    resolveAssetMetadata(asset, network) {
+      return resolveAssetMetadata(asset, network)
     },
   }
 }

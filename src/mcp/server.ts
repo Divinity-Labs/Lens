@@ -53,6 +53,14 @@ import {
   type LensMarketQueries,
 } from './marketTools.js';
 import {
+  LENS_LIST_ASSETS_TOOL_NAME,
+  LENS_GET_ASSET_TOOL_NAME,
+  callLensAssetTool,
+  isLensAssetToolName,
+  lensAssetToolDefinitions,
+  type LensAssetQueries,
+} from './assetTools.js';
+import {
   BAZAAR_SEARCH_ARGUMENTS_SCHEMA,
   PAID_CALL_ARGUMENTS_SCHEMA,
   zodToToolInputSchema,
@@ -164,6 +172,13 @@ export interface McpServerConfig {
    * tools, so an agent is never offered data this server cannot produce.
    */
   marketQueries?: LensMarketQueries;
+  /**
+   * Lens's own tracked assets and stellar.toml verification metadata, for
+   * `lens_list_assets` and `lens_get_asset` (#768). Hosts that can read the
+   * data pass {@link createLensAssetQueries}; leaving it out does not advertise
+   * the tools, so an agent is never offered asset verification it cannot run.
+   */
+  assetQueries?: LensAssetQueries;
   /**
    * Outbound fetch policy for `bazaar_search`. Falls back to the operator's
    * shared `OUTBOUND_ALLOWED_HOSTS` allowlist. `lookup`/`fetchImpl` exist so
@@ -322,6 +337,7 @@ export class BazaarMcpServer {
   private dataQueries?: LensDataQueries;
   private quoteQueries?: LensQuoteQueries;
   private marketQueries?: LensMarketQueries;
+  private assetQueries?: LensAssetQueries;
   private budget?: SpendBudget;
   private limits: McpLimits;
   private resources: LensResourceDescriptor[];
@@ -334,6 +350,7 @@ export class BazaarMcpServer {
     this.dataQueries = config_.dataQueries;
     this.quoteQueries = config_.quoteQueries;
     this.marketQueries = config_.marketQueries;
+    this.assetQueries = config_.assetQueries;
     this.budget = config_.budget;
     this.paymentLedger = config_.paymentLedger ?? new PaymentLedger();
     this.limits = { ...config.mcp, ...config_.limits };
@@ -448,6 +465,12 @@ export class BazaarMcpServer {
         tools.push(...lensMarketToolDefinitions());
       }
 
+      // #768: tracked assets and stellar.toml verification status — advertised
+      // only when this process can read Lens's asset metadata.
+      if (this.assetQueries) {
+        tools.push(...lensAssetToolDefinitions());
+      }
+
       return { tools };
     });
 
@@ -520,6 +543,7 @@ export class BazaarMcpServer {
         (VALID_TOOL_NAMES as readonly string[]).includes(toolName) ||
         toolName === LENS_PRICE_TOOL_NAME ||
         isLensDataToolName(toolName) ||
+        isLensAssetToolName(toolName) ||
         toolName === 'payment_budget'
           ? toolName
           : 'unknown';
@@ -686,6 +710,42 @@ export class BazaarMcpServer {
           return this.createErrorResponse(
             'ERR_SERVICE_UNREACHABLE',
             `${request.params.name} could not read Lens market data: the backing store is unreachable. Retry later rather than assuming the answer is empty.`
+          );
+        }
+      }
+
+      if (isLensAssetToolName(request.params.name)) {
+        if (!this.assetQueries) {
+          return this.createErrorResponse(
+            'ERR_INTERNAL_FAILURE',
+            `${request.params.name} is not available: this server has no Lens asset metadata source configured.`
+          );
+        }
+
+        try {
+          const outcome = await callLensAssetTool(request.params.name, request.params.arguments, this.assetQueries);
+
+          if (!outcome.ok) {
+            return this.createErrorResponse(outcome.error.code, outcome.error.reason);
+          }
+
+          const isList = request.params.name === LENS_LIST_ASSETS_TOOL_NAME;
+          const bounded = boundSerialized(outcome.result, {
+            maxBytes: this.limits.maxResultBytes,
+            maxItems: isList ? this.limits.maxPageLimit : Number.MAX_SAFE_INTEGER,
+            offset: 0,
+            notice: isList
+              ? `The Lens asset list was truncated to fit a ${this.limits.maxResultBytes}-byte / ${this.limits.maxPageLimit}-item tool output limit; narrow the query with code or verified, or use lens_get_asset for a specific asset.`
+              : `A Lens asset lookup was truncated to fit a ${this.limits.maxResultBytes}-byte tool output limit.`,
+          });
+          return bounded.truncated
+            ? { content: [{ type: 'text', text: bounded.text }] }
+            : { content: [{ type: 'text', text: bounded.text }], structuredContent: outcome.result };
+        } catch (e: any) {
+          console.error(`[mcp-server] ${request.params.name} failed:`, e);
+          return this.createErrorResponse(
+            'ERR_SERVICE_UNREACHABLE',
+            `${request.params.name} could not read Lens asset data: the backing store is unreachable. Retry later rather than assuming the asset is unverified or absent.`
           );
         }
       }
