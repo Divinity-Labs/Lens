@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { FastifyInstance, RouteOptions } from 'fastify'
@@ -21,6 +21,66 @@ import {
   renderReadmeQuestionTable,
   validateQuestionCoverage,
 } from '../scripts/generate-question-index'
+
+// Keep OpenAPI example replay tests isolated from any real Postgres database.
+vi.mock('../src/db', () => ({
+  pgPool: {
+    query: vi.fn().mockResolvedValue({ rows: [] }),
+  },
+  prisma: {
+    pairConfig: { findMany: vi.fn().mockResolvedValue([]) },
+    apiKey: { findUnique: vi.fn().mockResolvedValue(null) },
+    pricePoint: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
+    poolSnapshot: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
+    priceAggregate: { findMany: vi.fn().mockResolvedValue([]) },
+    ingestionGap: { findMany: vi.fn().mockResolvedValue([]) },
+    webhook: { findMany: vi.fn().mockResolvedValue([]) },
+    oracleComparison: { findMany: vi.fn().mockResolvedValue([]) },
+    lendingRate: { findMany: vi.fn().mockResolvedValue([]) },
+    venueDispersion: { findMany: vi.fn().mockResolvedValue([]) },
+    $queryRaw: vi.fn().mockResolvedValue([]),
+  },
+  databaseErrorReply: vi.fn().mockReturnValue({ status: 503, body: { error: 'Database unavailable' } }),
+}))
+
+// Keep replayed GET examples (e.g. /book, /assets, /price) from dialing Horizon or RPC.
+vi.mock('../src/network/clients', () => ({
+  getHorizonServer: vi.fn(() => ({
+    loadAccount: vi.fn().mockRejectedValue(new Error('mocked horizon')),
+    assets: () => ({
+      forCode: () => ({
+        forIssuer: () => ({
+          call: vi.fn().mockResolvedValue({ records: [] }),
+        }),
+      }),
+    }),
+    orderbook: () => ({
+      limit: () => ({
+        call: vi.fn().mockResolvedValue({ asks: [], bids: [] }),
+      }),
+    }),
+    trades: () => ({
+      forAssetPair: () => ({
+        order: () => ({
+          limit: () => ({
+            call: vi.fn().mockResolvedValue({ records: [] }),
+          }),
+        }),
+      }),
+    }),
+    liquidityPools: () => ({
+      forAssets: () => ({
+        limit: () => ({
+          call: vi.fn().mockResolvedValue({ records: [] }),
+        }),
+      }),
+    }),
+  })),
+  getRpcServer: vi.fn(() => ({
+    simulateTransaction: vi.fn().mockRejectedValue(new Error('mocked rpc')),
+  })),
+  resetNetworkClients: vi.fn(),
+}))
 
 const specPath = fileURLToPath(new URL('../openapi.yaml', import.meta.url))
 const jsonPath = fileURLToPath(new URL('../openapi.json', import.meta.url))
@@ -301,6 +361,68 @@ describe('Question-led route index', () => {
 
   it('regenerates docs/what-lens-knows.md deterministically', () => {
     expect(renderQuestionIndexMarkdown()).toBe(renderQuestionIndexMarkdown())
+  })
+})
+
+describe('Documented GET examples', () => {
+  let exampleApp: FastifyInstance
+
+  beforeAll(async () => {
+    // Disable API-key auth and x402 gating on this local test instance only so
+    // every GET example reaches route-level parameter validation instead of
+    // short-circuiting at 401/402.
+    const prevRequireApiKey = process.env.REQUIRE_API_KEY
+    const prevX402Enabled = process.env.X402_ENABLED
+    process.env.REQUIRE_API_KEY = 'false'
+    process.env.X402_ENABLED = 'false'
+    try {
+      exampleApp = await buildApp()
+      await exampleApp.ready()
+    } finally {
+      if (prevRequireApiKey === undefined) delete process.env.REQUIRE_API_KEY
+      else process.env.REQUIRE_API_KEY = prevRequireApiKey
+      if (prevX402Enabled === undefined) delete process.env.X402_ENABLED
+      else process.env.X402_ENABLED = prevX402Enabled
+    }
+  })
+
+  afterAll(async () => {
+    await exampleApp?.close()
+  })
+
+  it('executes every documented GET x-example without returning HTTP 400', async () => {
+    // Extract dynamically from openapi.yaml so future GET examples are covered
+    // automatically. POST and DELETE x-example entries omit request bodies
+    // (e.g. "POST /pairs"), so they cannot be replayed standalone and are excluded.
+    // GET /premium/XLM/USDC?network=testnet is skipped because src/routes/premium.ts
+    // intentionally returns HTTP 400 STALE_DATA when the mocked/empty DB has no
+    // on-chain or CEX price rows; changing that status would change route behavior.
+    const SKIPPED_GET_EXAMPLES = new Set([
+      'GET /premium/XLM/USDC?network=testnet',
+    ])
+    const getExamples = extractQuestionIndex().filter(e => e.method === 'GET')
+    expect(getExamples.length).toBeGreaterThan(20)
+
+    const badRequests: string[] = []
+    for (const entry of getExamples) {
+      if (SKIPPED_GET_EXAMPLES.has(entry.example)) continue
+      const spaceIdx = entry.example.indexOf(' ')
+      const url = spaceIdx === -1 ? entry.example : entry.example.slice(spaceIdx + 1).trim()
+      const res = await exampleApp.inject({ method: 'GET', url })
+
+      // Only HTTP 400 fails this test: a 400 means the documented URL or query
+      // string itself is malformed and rejected by the route's own validation.
+      // Other statuses (401, 402, 404, 5xx) are allowed because this test runs
+      // against a mocked/empty database without live upstreams or credentials.
+      if (res.statusCode === 400) {
+        badRequests.push(`${entry.example} -> 400 ${res.body}`)
+      }
+    }
+
+    expect(
+      badRequests,
+      `Documented GET examples returned HTTP 400:\n${badRequests.join('\n')}`,
+    ).toEqual([])
   })
 })
 
