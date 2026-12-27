@@ -692,7 +692,7 @@
         "x-category": "Comparative Analytics & Market Quality",
         "operationId": "getPremium",
         "summary": "Get on-chain vs CEX price premium and spread",
-        "description": "Returns the on-chain price, the best CEX price, the spread in basis points, both sources, and both timestamps. Refuses to answer with a 400 when either side is older than the configured staleness bound.",
+        "description": "Returns the on-chain price, the best CEX price, the spread in basis points, both sources, and both timestamps, quoted in the requested direction. The best CEX is the one with the highest price in that direction, so a pair and its reverse can name different exchanges and the reversed spread is not simply the other sign. A pair that is not watched is a 404 (`unwatched_pair`); refuses to answer with a 400 when a watched pair's either side is missing or older than the configured staleness bound.",
         "security": [],
         "parameters": [
           {
@@ -735,6 +735,16 @@
           },
           "400": {
             "description": "Stale price data or unrecognised network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremiumErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pair is not watched on the requested network (`unwatched_pair`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2029,7 +2039,7 @@
         "operationId": "getBook",
         "summary": "Get the aggregated SDEX and AMM price ladder for a pair",
         "x-question": "What does the combined order book look like across SDEX and AMM liquidity pools?",
-        "x-example": "GET /book/XLM/USDC?depth=0.1&step=0.01&network=testnet",
+        "x-example": "GET /book/XLM/USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5?depth=0.1&step=0.01&network=testnet",
         "x-order": 3,
         "x-category": "Core Pricing & Trade Execution",
         "description": "Returns asks and bids as cumulative assetA size at each price. Live SDEX levels are reported as observed; AMM levels are synthetic, fee-adjusted reserve steps. `depth` is a fractional price distance around spot (default 0.1), and `step` is the fraction of each AMM reserve used per synthetic level (default 0.01). Per-venue sample counts, observation times, ages and availability are included.",
@@ -4201,7 +4211,7 @@
         "operationId": "graphqlGet",
         "summary": "Execute a GraphQL query over HTTP GET",
         "x-question": "How do I query multiple prices, routes, and analytics in a single GET request?",
-        "x-example": "GET /graphql?query=%7Bprice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D",
+        "x-example": "GET /graphql?query=%7BgetPrice%28assetA%3A%22XLM%22%2CassetB%3A%22USDC%22%29%7Bprice%7D%7D",
         "x-order": 38,
         "x-category": "Multi-Query & Streaming",
         "security": [],
@@ -8815,6 +8825,7 @@
         "required": [
           "assetA",
           "assetB",
+          "pairKey",
           "network",
           "onChain",
           "cex",
@@ -8826,6 +8837,10 @@
           },
           "assetB": {
             "type": "string"
+          },
+          "pairKey": {
+            "type": "string",
+            "description": "The resolved watched pair's key. Prices are quoted in the requested direction (assetB per assetA); a request opposite the pair's configured order inverts the stored prices and can name a different CEX."
           },
           "network": {
             "type": "string"
