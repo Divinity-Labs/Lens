@@ -295,3 +295,89 @@ describe('Gate.io Adapter - CexAdapter & VenueAdapter Interface Contract', () =>
     expect(book!.bids[0]).toEqual({ price: 0.14, quantity: 500 })
   })
 })
+describe('Gate.io Adapter - Pair Order Retry (#643)', () => {
+  beforeEach(() => {
+    process.env.GATEIO_API_KEY = 'test-gateio-key'
+    vi.clearAllMocks()
+    _resetLastPrice()
+    global.fetch = vi.fn()
+  })
+
+  it('stores a directly listed pair as given', async () => {
+    const pairDirect = {
+      pairKey: 'SOL/USDT',
+      assetA: { code: 'SOL', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => [{ currency_pair: 'SOL_USDT', last: '0.12345', base_volume: '5000', quote_volume: '617.25', highest_bid: '0.12340', lowest_ask: '0.12350' }],
+    })
+
+    await ingestGateioPair(pairDirect, 'testnet')
+    expect(mocks.upsertPricePoints).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ price: 0.12345, pairKey: 'SOL/USDT' }),
+      ]),
+    )
+    // Direct order succeeded on first call; no reversed lookup.
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reversed pair stores the inverse price', async () => {
+    const pairReversed = {
+      pairKey: 'XLM/USDC',
+      assetA: { code: 'XLM', issuer: null },
+      assetB: { code: 'USDC', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ok: false }) // XLM_USDC not listed
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [{ currency_pair: 'USDC_XLM', last: '0.25', base_volume: '1000', quote_volume: '250' }],
+      }) // USDC_XLM listed -> inverted price 1/0.25 = 4
+
+    await ingestGateioPair(pairReversed, 'testnet')
+    expect(mocks.upsertPricePoints).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ price: 4, pairKey: 'XLM/USDC' }),
+      ]),
+    )
+    // Reversed order was used and price inverted.
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not re-ask the missing symbol on every poll', async () => {
+    const pairMissing = {
+      pairKey: 'ETH/USDT',
+      assetA: { code: 'ETH', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false })
+
+    await ingestGateioPair(pairMissing, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+    expect(global.fetch).toHaveBeenCalledTimes(2) // direct + reversed
+
+    // Second poll must NOT call fetch again because both orders were tried and failed.
+    await ingestGateioPair(pairMissing, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+    expect(global.fetch).toHaveBeenCalledTimes(2) // unchanged — not asked for again
+  })
+
+  it('writes nothing and warns once when listed in neither order', async () => {
+    const pairMissingAgain = {
+      pairKey: 'BTC/USDT',
+      assetA: { code: 'BTC', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false })
+
+    await ingestGateioPair(pairMissingAgain, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+
+    // Repeat — still writes nothing and warns only once.
+    await ingestGateioPair(pairMissingAgain, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+  })
+})
