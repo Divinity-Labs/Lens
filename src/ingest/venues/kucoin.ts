@@ -30,6 +30,21 @@ import { getEnvironment } from '../../environment'
 
 const log = createLogger('ingester:kucoin')
 
+/**
+ * Remembers which symbol order worked for a watched pair (#643), so the
+ * missing order is not asked for on every poll. Keyed by `${network}:${pairKey}`
+ * because a pair can be listed one way on a venue that another network's
+ * config does not watch.
+ */
+const workingOrderCache = new Map<string, 'direct' | 'reversed' | 'none'>()
+
+/** Pairs already logged at info (the symbol order used) — logged once, not per poll. */
+const loggedInfoPairs = new Set<string>()
+/** Pairs already logged at warn (neither order exists) — logged once, not per poll. */
+const loggedWarnPairs = new Set<string>()
+/** Pairs where both orders have already been tried and failed — not re-queried. */
+const missingPairs = new Set<string>()
+
 export const KUCOIN_VENUE_NAME = kucoinVenueDescription.name
 export const KUCOIN_SOURCE_NAME = kucoinVenueDescription.source
 export const KUCOIN_DEFAULT_API_URL = 'https://api.kucoin.com'
@@ -276,14 +291,73 @@ export async function ingestKuCoinPair(
   const creds = getKuCoinCredentials()
   if (!creds) return
 
-  const ticker = await fetchKuCoinTicker(pair.assetA.code, pair.assetB.code, undefined, network)
+  const { ticker, inverted } = await resolveKuCoinTicker(pair, network)
   if (!ticker) return
   if (signal?.aborted) return
+
+  if (inverted) {
+    // The ticker came from the reversed symbol (assetB first). The stored
+    // pair expects assetA as the base, so the price must be inverted:
+    // stored price = 1 / ticker.last, stored bid = 1 / ticker.ask,
+    // stored ask = 1 / ticker.bid.
+    const { last, bid, ask } = ticker
+    ticker.last = 1 / last
+    ticker.bid = 1 / ask
+    ticker.ask = 1 / bid
+    ;[ticker.baseVolume, ticker.quoteVolume] = [ticker.quoteVolume, ticker.baseVolume]
+  }
 
   const points = deriveKuCoinPricePoints(ticker, pair, network)
   if (points.length === 0) return
 
   await writeVenuePricePoints(KUCOIN_VENUE_NAME, points, pair, network, undefined, false)
+}
+
+/**
+ * Resolves the ticker for a watched pair (#643), trying the configured order
+ * first and then the reversed order. Remembers which order worked for each
+ * pair so the missing order is not asked for on every poll.
+ */
+async function resolveKuCoinTicker(
+  pair: WatchedPair,
+  network: NetworkName
+): Promise<{ ticker: CexTicker | null; inverted: boolean }> {
+  const key = `${network}:${pair.pairKey}`
+
+  // Already tried both orders and neither exists — do not ask again (#643).
+  if (missingPairs.has(key)) {
+    return { ticker: null, inverted: false }
+  }
+
+  const cached = workingOrderCache.get(key) ?? 'direct'
+  if (cached === 'none') {
+    return { ticker: null, inverted: false }
+  }
+  const orders: Array<'direct' | 'reversed'> = cached === 'direct' ? ['direct', 'reversed'] : ['reversed', 'direct']
+
+  for (const order of orders) {
+    const base = order === 'direct' ? pair.assetA.code : pair.assetB.code
+    const quote = order === 'direct' ? pair.assetB.code : pair.assetA.code
+    const ticker = await fetchKuCoinTicker(base, quote, undefined, network)
+    if (ticker) {
+      workingOrderCache.set(key, order)
+      if (!loggedInfoPairs.has(key)) {
+        log.info(`KuCoin price for pair ${pair.pairKey} on ${network} using the ${order} symbol order`)
+        loggedInfoPairs.add(key)
+      }
+      return { ticker, inverted: order === 'reversed' }
+    }
+  }
+
+  // Neither order exists — remember so the missing symbol is not re-asked, and
+  // log the miss once rather than on every poll.
+  workingOrderCache.set(key, 'none')
+  missingPairs.add(key)
+  if (!loggedWarnPairs.has(key)) {
+    log.warn(`KuCoin has no market for pair ${pair.pairKey} on ${network}`)
+    loggedWarnPairs.add(key)
+  }
+  return { ticker: null, inverted: false }
 }
 
 export interface KuCoinAdapter extends VenueAdapter<WatchedPair, CexTicker>, Omit<CexAdapter, 'source'> {

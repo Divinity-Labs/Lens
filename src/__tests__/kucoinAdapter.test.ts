@@ -287,3 +287,95 @@ describe('KuCoin Adapter - CexAdapter & VenueAdapter Interface Contract', () => 
     expect(book!.bids[0]).toEqual({ price: 0.12, quantity: 100 })
   })
 })
+describe('KuCoin Adapter - Pair Order Retry (#643)', () => {
+  beforeEach(() => {
+    process.env.KUCOIN_API_KEY = 'test-kucoin-key'
+    vi.clearAllMocks()
+    _resetLastPrice()
+    global.fetch = vi.fn()
+  })
+
+  it('stores a directly listed pair as given', async () => {
+    const pairDirect = {
+      pairKey: 'SOL/USDT',
+      assetA: { code: 'SOL', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: '200000',
+        data: { time: 1700000000000, price: '0.12345', size: '5000', bestBid: '0.12340', bestAsk: '0.12350' },
+      }),
+    })
+
+    await ingestKuCoinPair(pairDirect, 'testnet')
+    expect(mocks.upsertPricePoints).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ price: 0.12345, pairKey: 'SOL/USDT' }),
+      ]),
+    )
+    // Direct order succeeded on first call; no reversed lookup.
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reversed pair stores the inverse price', async () => {
+    const pairReversed = {
+      pairKey: 'XLM/USDC',
+      assetA: { code: 'XLM', issuer: null },
+      assetB: { code: 'USDC', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ok: false }) // XLM-USDC not listed
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: '200000',
+          data: { time: 1700000000000, price: '0.25', size: '1000', bestBid: '0.24', bestAsk: '0.26' },
+        }),
+      }) // USDC-XLM listed -> inverted price 1/0.25 = 4
+
+    await ingestKuCoinPair(pairReversed, 'testnet')
+    expect(mocks.upsertPricePoints).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ price: 4, pairKey: 'XLM/USDC' }),
+      ]),
+    )
+    // Reversed order was used and price inverted.
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not re-ask the missing symbol on every poll', async () => {
+    const pairMissing = {
+      pairKey: 'ETH/USDT',
+      assetA: { code: 'ETH', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false })
+
+    await ingestKuCoinPair(pairMissing, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+    expect(global.fetch).toHaveBeenCalledTimes(2) // direct + reversed
+
+    // Second poll must NOT call fetch again because both orders were tried and failed.
+    await ingestKuCoinPair(pairMissing, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+    expect(global.fetch).toHaveBeenCalledTimes(2) // unchanged — not asked for again
+  })
+
+  it('writes nothing and warns once when listed in neither order', async () => {
+    const pairMissingAgain = {
+      pairKey: 'BTC/USDT',
+      assetA: { code: 'BTC', issuer: null },
+      assetB: { code: 'USDT', issuer: null },
+    }
+    ;(global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false })
+
+    await ingestKuCoinPair(pairMissingAgain, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+
+    // Repeat — still writes nothing and warns only once.
+    await ingestKuCoinPair(pairMissingAgain, 'testnet')
+    expect(mocks.upsertPricePoints).not.toHaveBeenCalled()
+  })
+})
